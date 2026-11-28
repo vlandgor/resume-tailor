@@ -7,6 +7,7 @@ import * as prompts from './prompts.js';
 import { extractResumeText, downloadDocx, printPdf, downloadBlob, fileBase } from './files.js';
 import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } from './docxTemplate.js';
 import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
+import { watch, makeMatcher, hasFilters, DEFAULT_FILTERS, BOARD_LABEL, boardUrl } from './watch.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main');
@@ -896,6 +897,249 @@ function viewSettings() {
   };
 }
 
+// ---------- company watchlist & job leads ----------
+let routeSeq = 0; // async views check this so a slow load can't overwrite a newer page
+const ago = d => {
+  if (!d) return '';
+  const s = (Date.now() - new Date(d).getTime()) / 1000;
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const days = Math.round(s / 86400);
+  return days < 45 ? `${days} day${days === 1 ? '' : 's'} ago` : new Date(d).toLocaleDateString();
+};
+const getFilters = () => ({ ...DEFAULT_FILTERS, ...(store.getSettings().watch || {}) });
+const LEAD_TABS = { new: 'New', saved: 'Saved', started: 'Started', dismissed: 'Dismissed', all: 'All' };
+const jobsUi = { tab: 'new', company: '', onlyMatches: true, open: null };
+
+function scanSummary(r) {
+  const parts = [`Checked ${r.scanned} compan${r.scanned === 1 ? 'y' : 'ies'}`, `${r.newLeads} new posting${r.newLeads === 1 ? '' : 's'}`];
+  if (r.errors?.length) parts.push(`problems: ${r.errors.map(e => `${e.name} (${e.error})`).join('; ')}`);
+  return parts.join(' · ');
+}
+
+async function viewJobs() {
+  const seq = ++routeSeq;
+  main.innerHTML = '<p class="muted">Loading jobs…</p>';
+  let companies, leads;
+  try { [companies, leads] = await Promise.all([watch.listCompanies(), watch.listLeads()]); }
+  catch (e) { if (seq === routeSeq) main.innerHTML = `<div class="narrow"><h1>Jobs</h1><p class="danger">${esc(e.message)}</p></div>`; return; }
+  if (seq !== routeSeq) return;
+
+  const byId = Object.fromEntries(companies.map(c => [c.id, c]));
+  const filters = getFilters();
+  const matches = makeMatcher(filters);
+  const filtered = hasFilters(filters);
+  const inTab = l => (jobsUi.tab === 'all' ? true : l.status === jobsUi.tab)
+    && (jobsUi.tab !== 'new' || !l.closed_at); // closed postings drop out of "New" but stay in your lists
+  const visible = leads.filter(l => inTab(l)
+    && (!jobsUi.company || l.company_id === jobsUi.company)
+    && (!jobsUi.onlyMatches || !filtered || matches(l)));
+  const count = st => leads.filter(l => l.status === st && (st !== 'new' || !l.closed_at)
+    && (!jobsUi.onlyMatches || !filtered || matches(l))).length;
+
+  main.innerHTML = `<div class="narrow wide">
+    <div class="page-head">
+      <div><h1>Jobs</h1>
+        <p class="muted" style="margin:0">From the boards of ${companies.length} watched compan${companies.length === 1 ? 'y' : 'ies'}, checked daily.
+          <a href="#/watchlist">Manage watchlist →</a></p></div>
+      ${companies.length ? '<button id="j-scan">Check all now</button>' : ''}
+    </div>
+    ${companies.length ? `
+      <nav class="tabs">${Object.entries(LEAD_TABS).map(([k, v]) => {
+        const n = k === 'all' ? '' : count(k);
+        return `<a href="#/jobs" data-tab="${k}" class="${k === jobsUi.tab ? 'active' : ''}">${v}${n ? ` (${n})` : ''}</a>`;
+      }).join('')}</nav>
+      <div class="toolbar">
+        <select id="j-company" style="width:auto"><option value="">All companies</option>${companies.map(c =>
+          `<option value="${c.id}" ${c.id === jobsUi.company ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        ${filtered ? `<label class="chk"><input type="checkbox" id="j-only" ${jobsUi.onlyMatches ? 'checked' : ''}> Only jobs matching my filters</label>`
+          : '<span class="muted" style="font-size:12px">No filters yet: showing every posting. <a href="#/watchlist">Add filters</a></span>'}
+      </div>
+      <div class="leads">${visible.map(l => leadRow(l, byId[l.company_id])).join('')
+        || `<p class="muted">${jobsUi.tab === 'new' ? 'Nothing new. You\'re all caught up.' : 'Nothing here.'}</p>`}</div>`
+    : `<div class="gen-panel"><h3 style="margin-top:0">Start your watchlist</h3>
+        <p class="muted">Add the companies you'd love to work for. Their job boards are checked every day and new openings land here.</p>
+        <a class="btn primary" href="#/watchlist">Add companies</a></div>`}
+  </div>`;
+
+  if (!companies.length) return;
+  main.querySelectorAll('[data-tab]').forEach(a => (a.onclick = e => { e.preventDefault(); jobsUi.tab = a.dataset.tab; jobsUi.open = null; viewJobs(); }));
+  $('#j-company').onchange = e => { jobsUi.company = e.target.value; viewJobs(); };
+  if ($('#j-only')) $('#j-only').onchange = e => { jobsUi.onlyMatches = e.target.checked; viewJobs(); };
+  $('#j-scan').onclick = async e => {
+    busy(e.currentTarget, true, 'Checking boards…');
+    try { toast(scanSummary(await watch.scan())); } catch (err) { toast(err.message, true); }
+    if (location.hash === '#/jobs') viewJobs();
+  };
+
+  const leadById = Object.fromEntries(leads.map(l => [l.id, l]));
+  main.querySelectorAll('.lead').forEach(el => {
+    const lead = leadById[el.dataset.id];
+    el.querySelector('.lead-main').onclick = () => toggleLead(el, lead, byId[lead.company_id]);
+  });
+  if (jobsUi.open && leadById[jobsUi.open]) {
+    const el = main.querySelector(`.lead[data-id="${jobsUi.open}"]`);
+    if (el) toggleLead(el, leadById[jobsUi.open], byId[leadById[jobsUi.open].company_id], true);
+  }
+}
+
+function leadRow(l, c) {
+  const meta = [c?.name, l.location, l.posted_at ? `posted ${ago(l.posted_at)}` : `found ${ago(l.first_seen_at)}`].filter(Boolean);
+  return `<div class="lead" data-id="${l.id}">
+    <button class="lead-main" aria-expanded="false">
+      <span class="lead-title">${esc(l.title)}</span>
+      <span class="lead-meta">${meta.map(esc).join(' · ')}</span>
+      <span class="lead-badges">${l.closed_at ? '<span class="tag closed">Closed</span>' : ''}${l.status !== 'new' && jobsUi.tab === 'all' ? `<span class="tag">${esc(LEAD_TABS[l.status])}</span>` : ''}</span>
+    </button>
+    <div class="lead-body" hidden></div>
+  </div>`;
+}
+
+async function toggleLead(el, lead, company, forceOpen = false) {
+  const body = el.querySelector('.lead-body'), btn = el.querySelector('.lead-main');
+  if (!body.hidden && !forceOpen) { body.hidden = true; btn.setAttribute('aria-expanded', 'false'); jobsUi.open = null; return; }
+  main.querySelectorAll('.lead-body').forEach(b => { if (b !== body) b.hidden = true; });
+  body.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  jobsUi.open = lead.id;
+  const app = lead.application_id && store.getApp(lead.application_id);
+  body.innerHTML = `<div class="row lead-actions">
+      ${app ? `<a class="btn primary" href="#/app/${app.id}">Open application</a>` : '<button class="primary" data-act="tailor">Tailor resume →</button>'}
+      ${lead.url ? `<a class="btn" href="${esc(lead.url)}" target="_blank" rel="noopener">Open posting ↗</a>` : ''}
+      ${lead.status === 'saved' ? '<button data-act="new">Unsave</button>' : '<button data-act="saved">Save</button>'}
+      ${lead.status === 'dismissed' ? '<button data-act="new">Restore</button>' : '<button data-act="dismissed">Not interested</button>'}
+    </div>
+    <div class="lead-desc muted">Loading description…</div>`;
+
+  body.querySelectorAll('[data-act]').forEach(b => (b.onclick = async () => {
+    const act = b.dataset.act;
+    try {
+      if (act === 'tailor') {
+        busy(b, true, 'Opening…');
+        const description = await watch.getDescription(lead.id);
+        const a = store.createApp({
+          jobUrl: lead.url, title: lead.title, company: company?.name || '',
+          jobText: [lead.title, [company?.name, lead.location].filter(Boolean).join(' · '), '', description].join('\n').trim(),
+        });
+        await watch.setStatus(lead.id, 'started', a.id);
+        location.hash = `#/app/${a.id}`;
+        return;
+      }
+      await watch.setStatus(lead.id, act);
+      jobsUi.open = act === 'dismissed' ? null : lead.id;
+      viewJobs();
+    } catch (e) { toast(e.message, true); busy(b, false); }
+  }));
+
+  try {
+    const d = await watch.getDescription(lead.id);
+    const box = body.querySelector('.lead-desc');
+    if (box) { box.className = 'lead-desc'; box.textContent = d || 'No description on the board. Open the posting.'; }
+  } catch (e) { const box = body.querySelector('.lead-desc'); if (box) box.textContent = e.message; }
+}
+
+async function viewWatchlist() {
+  const seq = ++routeSeq;
+  main.innerHTML = '<p class="muted">Loading watchlist…</p>';
+  let companies;
+  try { companies = await watch.listCompanies(); }
+  catch (e) { if (seq === routeSeq) main.innerHTML = `<div class="narrow"><h1>Watchlist</h1><p class="danger">${esc(e.message)}</p></div>`; return; }
+  if (seq !== routeSeq) return;
+  const f = getFilters();
+
+  main.innerHTML = `<div class="narrow wide">
+    <h1>Watchlist</h1>
+    <p class="muted">Companies you want to work for. Their public job boards (Greenhouse, Lever, Ashby) are checked every morning,
+      and new openings show up in <a href="#/jobs">Jobs</a>.</p>
+
+    <div class="gen-panel">
+      <label style="margin-top:0">Add a company</label>
+      <div class="row"><input id="w-input" placeholder="Careers page or job link (best), or the company name">
+        <button id="w-find" class="primary">Find board</button></div>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Tip: open any of their job postings and paste that link.
+        Companies on other systems (Workday, their own site) can't be watched yet.</p>
+      <div id="w-found"></div>
+    </div>
+
+    <h3 style="margin-top:28px">Companies (${companies.length})</h3>
+    ${companies.length ? `<div class="companies">${companies.map(c => `
+      <div class="company" data-id="${c.id}">
+        <div class="company-main">
+          <b>${esc(c.name)}</b>
+          <span class="muted">${BOARD_LABEL[c.ats]} · <a href="${esc(boardUrl(c.ats, c.slug))}" target="_blank" rel="noopener">${esc(c.slug)} ↗</a>
+            · ${c.open_jobs ?? '?'} open · ${c.last_checked_at ? `checked ${ago(c.last_checked_at)}` : 'not checked yet'}</span>
+          ${c.last_error ? `<span class="danger" style="font-size:12px">${esc(c.last_error)}</span>` : ''}
+        </div>
+        <div class="row">
+          <button data-scan="${c.id}">Check now</button>
+          <button class="icon-btn" data-del="${c.id}" title="Remove" aria-label="Remove ${esc(c.name)}">✕</button>
+        </div>
+      </div>`).join('')}</div>` : '<p class="muted">No companies yet.</p>'}
+
+    <h3 style="margin-top:28px">Filters</h3>
+    <p class="muted">Comma-separated words, matched anywhere in the job title or location. Leave empty to see everything.</p>
+    <label>Title must include one of</label>
+    <input id="f-inc" value="${esc(f.include)}" placeholder="e.g. unity, game, c++, engine, mobile, gameplay">
+    <label>Hide titles with</label>
+    <input id="f-exc" value="${esc(f.exclude)}" placeholder="e.g. intern, recruiter, sales, director">
+    <label>Location must include one of</label>
+    <input id="f-loc" value="${esc(f.locations)}" placeholder="e.g. remote, toronto, ontario, canada">
+    <div style="margin-top:14px"><button id="f-save" class="primary">Save filters</button></div>
+  </div>`;
+
+  // ----- add company -----
+  const findBtn = $('#w-find'), input = $('#w-input');
+  const find = async () => {
+    const text = input.value.trim();
+    if (!text) return toast('Paste a link or type a name', true);
+    busy(findBtn, true, 'Looking…');
+    try {
+      const hit = await watch.detect(text);
+      const dup = companies.find(c => c.ats === hit.ats && c.slug.toLowerCase() === hit.slug.toLowerCase());
+      $('#w-found').innerHTML = dup
+        ? `<div class="banner">${esc(dup.name)} is already on your watchlist.</div>`
+        : `<div class="banner">
+            Found <b>${BOARD_LABEL[hit.ats]}</b> board <b>${esc(hit.slug)}</b> with ${hit.openJobs} open job${hit.openJobs === 1 ? '' : 's'}.
+            <div class="row" style="margin-top:8px"><input id="w-name" value="${esc(hit.name)}" placeholder="Company name">
+              <button id="w-add" class="primary">Add to watchlist</button></div>
+          </div>`;
+      if (dup) return;
+      $('#w-add').onclick = async e => {
+        const name = $('#w-name').value.trim() || hit.name;
+        busy(e.currentTarget, true, 'Adding…');
+        try {
+          const c = await watch.addCompany({ name, ats: hit.ats, slug: hit.slug, careersUrl: /^https?:/i.test(text) ? text : '' });
+          const r = await watch.scan(c.id);
+          toast(`${name} added · ${r.newLeads} posting${r.newLeads === 1 ? '' : 's'} found`);
+          viewWatchlist();
+        } catch (err) { busy(e.currentTarget, false); toast(err.message, true); }
+      };
+    } catch (e) { $('#w-found').innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
+    busy(findBtn, false);
+  };
+  findBtn.onclick = find;
+  input.onkeydown = e => { if (e.key === 'Enter') find(); };
+
+  // ----- per company -----
+  main.querySelectorAll('[data-scan]').forEach(b => (b.onclick = async () => {
+    busy(b, true, 'Checking…');
+    try { toast(scanSummary(await watch.scan(b.dataset.scan))); viewWatchlist(); }
+    catch (e) { busy(b, false); toast(e.message, true); }
+  }));
+  main.querySelectorAll('[data-del]').forEach(b => (b.onclick = async () => {
+    const c = companies.find(x => x.id === b.dataset.del);
+    if (!confirm(`Remove ${c.name} and all its saved job leads? Applications you already made stay.`)) return;
+    try { await watch.removeCompany(c.id); viewWatchlist(); } catch (e) { toast(e.message, true); }
+  }));
+
+  // ----- filters -----
+  $('#f-save').onclick = () => {
+    const watchFilters = { include: $('#f-inc').value.trim(), exclude: $('#f-exc').value.trim(), locations: $('#f-loc').value.trim() };
+    try { store.saveSettings({ ...store.getSettings(), watch: watchFilters }); toast('Filters saved'); }
+    catch (e) { toast(e.message, true); }
+  };
+}
+
 // ---------- one-time import of data saved in this browser before accounts ----------
 const migrateFlag = () => `rt.migrateDismissed.${state.user.id}`;
 function migrationBanner() {
@@ -928,12 +1172,15 @@ function migrationBanner() {
 // ---------- router ----------
 function route() {
   window.onresize = null;
+  routeSeq++;
   setNav(false);
   const [, view, id, tab] = location.hash.split('/');
   renderList();
   if (view === 'app' && id) viewApp(id, tab);
   else if (view === 'resume') viewResume();
   else if (view === 'settings') viewSettings();
+  else if (view === 'jobs') viewJobs();
+  else if (view === 'watchlist') viewWatchlist();
   else viewNew();
   migrationBanner();
 }

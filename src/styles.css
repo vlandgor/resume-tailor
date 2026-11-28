@@ -198,6 +198,30 @@ button.google { width: 100%; justify-content: center; gap: 10px; padding: 9px 14
 .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .auth-links { display: flex; justify-content: space-between; margin-top: 14px; font-size: 13px; }
 
+/* ---------- watchlist & jobs ---------- */
+.narrow.wide { max-width: 980px; }
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.leads { display: flex; flex-direction: column; gap: 6px; }
+.lead { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.lead-main {
+  display: grid; grid-template-columns: 1fr auto; grid-template-areas: "title badges" "meta badges";
+  width: 100%; text-align: left; border: 0; background: none; padding: 10px 14px; white-space: normal; gap: 2px 10px;
+}
+.lead-main:hover { background: #f7f8fa; }
+.lead-title { grid-area: title; font-weight: 600; }
+.lead-meta { grid-area: meta; font-size: 12px; color: var(--muted); font-weight: 400; }
+.lead-badges { grid-area: badges; display: flex; gap: 6px; align-items: center; }
+.tag { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: #eceef2; color: var(--muted); }
+.tag.closed { background: #fbe4e4; color: var(--danger); }
+.lead-body { border-top: 1px solid var(--line); padding: 12px 14px; }
+.lead-actions { flex-wrap: wrap; margin-bottom: 10px; }
+.lead-desc { white-space: pre-wrap; word-wrap: break-word; max-height: 420px; overflow-y: auto; font-size: 13px; line-height: 1.5; }
+.companies { display: flex; flex-direction: column; gap: 6px; }
+.company { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.company-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.company-main .muted { font-size: 12px; }
+.company .icon-btn { margin-left: 0; }
+
 /* ---------- mobile ---------- */
 #topbar, #backdrop, .pane-seg { display: none; }
 
@@ -276,6 +300,10 @@ button.google { width: 100%; justify-content: center; gap: 10px; padding: 9px 14
   .seg button { flex: 1; justify-content: center; padding: 8px 12px; }
 
   .msg { max-width: 100%; }
+  .page-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .company { flex-direction: column; align-items: stretch; }
+  .company .row { justify-content: space-between; }
+  .lead-actions > * { flex: 1 1 auto; justify-content: center; }
 
   #toast {
     left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right));
