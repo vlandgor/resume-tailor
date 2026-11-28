@@ -73,6 +73,30 @@ You can edit the lines yourself in the left pane; the preview on the right updat
 - Changes save in the background; the sidebar shows *Saving… / All changes saved*. If you're offline it keeps retrying, and the browser warns you before closing with unsaved changes.
 - **Settings → Backup** still exports everything (except keys) to a JSON file.
 
+## Company watchlist (one-time setup)
+
+Follow the companies you want to work for. Their public job boards (**Greenhouse, Lever, Ashby**) are checked every morning, and new openings show up under **Jobs**, where you can save them, dismiss them, or start a tailored application in one click. No AI key is needed for this part.
+
+The checking runs on Supabase (an Edge Function plus a daily `pg_cron` job), because a static page can't run on a schedule and these boards are fetched server-side.
+
+1. **Tables**: re-run [`supabase/schema.sql`](supabase/schema.sql) in the SQL Editor (safe to re-run). It adds `watch_companies` and `job_leads`, with row-level security. You can read your leads and change their status; only the function can add them.
+2. **Deploy the function** (needs Node; no install, `npx` fetches the Supabase CLI):
+   ```bash
+   npx supabase login
+   npx supabase functions deploy scan-watchlist --no-verify-jwt --project-ref YOUR-PROJECT-REF
+   ```
+   `--no-verify-jwt` is intended: the function checks your sign-in token itself, and the daily job has no user token.
+3. **Cron secret**: make up a long random string (e.g. `openssl rand -hex 32`) and set it:
+   ```bash
+   npx supabase secrets set CRON_SECRET=that-string --project-ref YOUR-PROJECT-REF
+   ```
+4. **Daily schedule**: open [`supabase/cron.sql`](supabase/cron.sql), replace `YOUR-PROJECT-REF` and `YOUR-CRON-SECRET`, and run it in the SQL Editor. It runs at 11:17 UTC (≈ 6 AM Toronto); change the cron line if you want.
+
+Using it:
+- **Watchlist** → paste a careers page or any job-posting link (most reliable), or type the company name → *Find board* → *Add*. Companies on Workday or their own custom system can't be watched yet.
+- **Filters** (same page): words the title must include, words to hide, and locations. They're applied when you browse, so changing them never loses postings.
+- **Jobs** → *New / Saved / Started / Dismissed*. Open a posting to read it; *Tailor resume →* creates an application with the job description filled in. Postings that disappear from the board are marked *Closed*.
+
 ## Ollama (optional, local models)
 
 ```bash
@@ -96,4 +120,6 @@ npm run build   # production build into dist/
 - `src/store.js`: data layer (loads your account into memory, saves changes in the background)
 - `src/vault.js`: API-key encryption
 - `src/supabase.js`, `supabase/schema.sql`: database client and schema
+- `src/watch.js`: watchlist and job leads (data + filters)
+- `supabase/functions/scan-watchlist/`: Edge Function that reads the job boards (`boards.js` holds the parsers; test with `node --test supabase/functions/scan-watchlist/boards.test.mjs`)
 - `src/app.js`, `src/styles.css`: UI
