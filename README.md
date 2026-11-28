@@ -86,11 +86,7 @@ The checking runs on Supabase (an Edge Function plus a daily `pg_cron` job), bec
    npx supabase functions deploy scan-watchlist --no-verify-jwt --project-ref YOUR-PROJECT-REF
    ```
    `--no-verify-jwt` is intended: the function checks your sign-in token itself, and the daily job has no user token.
-3. **Cron secret**: make up a long random string (e.g. `openssl rand -hex 32`) and set it:
-   ```bash
-   npx supabase secrets set CRON_SECRET=that-string --project-ref YOUR-PROJECT-REF
-   ```
-4. **Daily schedule**: open [`supabase/cron.sql`](supabase/cron.sql), replace `YOUR-PROJECT-REF` and `YOUR-CRON-SECRET`, and run it in the SQL Editor. It runs at 11:17 UTC (≈ 6 AM Toronto); change the cron line if you want.
+3. **Daily schedule**: open [`supabase/cron.sql`](supabase/cron.sql), replace `YOUR-PROJECT-REF`, and run it in the SQL Editor. It generates the secret the daily job uses (kept in Vault, nothing to copy) and schedules the check at 11:17 UTC (≈ 6 AM Toronto); change the cron line if you want.
 
 Using it:
 - **Watchlist** → paste a careers page or any job-posting link (most reliable), or type the company name → *Find board* → *Add*. Companies on Workday or their own custom system can't be watched yet.

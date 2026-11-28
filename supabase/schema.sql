@@ -107,3 +107,4 @@ grant update (name, careers_url, notes) on public.watch_companies to authenticat
 -- Leads: read, delete, and change only the status / linked application. New leads come from the scanner.
 grant select, delete on public.job_leads to authenticated;
 grant update (status, application_id) on public.job_leads to authenticated;
+grant all on public.watch_companies, public.job_leads to service_role; -- the scan-watchlist function

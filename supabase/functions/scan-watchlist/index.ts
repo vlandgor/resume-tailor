@@ -3,11 +3,12 @@
 //
 // Called two ways:
 //   - from the app (signed-in user's token in Authorization):  { action: 'scan', companyId? }  or  { action: 'detect', input }
-//   - by pg_cron once a day (header x-cron-secret = CRON_SECRET): { action: 'scan' } for every user
+//   - by pg_cron once a day (header x-cron-secret): { action: 'scan' } for every user. The secret is
+//     generated inside the database and kept in Vault (supabase/cron.sql); this function reads it
+//     through the service-role-only RPC watchlist_cron_secret().
 //
 // Deploy with JWT verification off (this function checks the token itself, and cron has no user token):
 //   npx supabase functions deploy scan-watchlist --no-verify-jwt
-// Secret:  npx supabase secrets set CRON_SECRET=<long random string>
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { ATS, fetchBoard, findBoardLinks, slugGuesses, titleFromSlug, validSlug } from './boards.js';
 
@@ -27,6 +28,15 @@ const must = <T>({ data, error }: { data: T; error: { message: string } | null }
   if (error) throw new Error(error.message);
   return data;
 };
+
+let cronSecret = '';
+async function getCronSecret() {
+  if (!cronSecret) {
+    const { data, error } = await admin.rpc('watchlist_cron_secret');
+    if (!error && data) cronSecret = String(data);
+  }
+  return cronSecret;
+}
 
 function sameSecret(a: string, b: string) {
   if (!a || !b || a.length !== b.length) return false;
@@ -157,7 +167,7 @@ Deno.serve(async req => {
     // Daily run for everyone
     const cron = req.headers.get('x-cron-secret') || '';
     if (cron) {
-      if (!sameSecret(cron, Deno.env.get('CRON_SECRET') || '')) return reply({ error: 'Bad cron secret' }, 401);
+      if (!sameSecret(cron, await getCronSecret())) return reply({ error: 'Bad cron secret' }, 401);
       const companies = must(await admin.from('watch_companies').select('id, user_id, name, ats, slug, last_checked_at')) as Company[];
       return reply(await scanCompanies(companies));
     }

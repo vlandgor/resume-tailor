@@ -1,29 +1,32 @@
 -- Daily watchlist check. Run once in Supabase → SQL Editor AFTER deploying the scan-watchlist function.
--- Replace the two placeholders first:
---   YOUR-PROJECT-REF   → from your project URL (https://YOUR-PROJECT-REF.supabase.co)
---   YOUR-CRON-SECRET   → the same value you set with: npx supabase secrets set CRON_SECRET=...
--- Safe to re-run (it replaces the previous schedule and secret).
+-- Replace YOUR-PROJECT-REF (from https://YOUR-PROJECT-REF.supabase.co). Safe to re-run.
+--
+-- The secret that proves a request comes from this job is generated here and stays in Vault:
+-- the cron job reads it to send it, and the Edge Function reads it (service role only) to check it.
 
 create extension if not exists pg_cron;
-create extension if not exists pg_net;
+create extension if not exists pg_net schema extensions;
 
--- Keep the secret in Supabase Vault, not in the job text.
 do $$
-declare sid uuid := (select id from vault.secrets where name = 'watchlist_cron_secret');
 begin
-  if sid is null then perform vault.create_secret('YOUR-CRON-SECRET', 'watchlist_cron_secret');
-  else perform vault.update_secret(sid, 'YOUR-CRON-SECRET');
+  if not exists (select 1 from vault.secrets where name = 'watchlist_cron_secret') then
+    perform vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'watchlist_cron_secret');
   end if;
 end $$;
+
+create or replace function public.watchlist_cron_secret() returns text
+language sql security definer set search_path = '' stable as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'watchlist_cron_secret';
+$$;
+revoke all on function public.watchlist_cron_secret() from public, anon, authenticated;
+grant execute on function public.watchlist_cron_secret() to service_role;
 
 -- 11:17 UTC = 6:17 in Toronto (winter). Cron format: minute hour day month weekday.
 select cron.unschedule('scan-watchlist-daily') where exists (select 1 from cron.job where jobname = 'scan-watchlist-daily');
 select cron.schedule('scan-watchlist-daily', '17 11 * * *', $$
   select net.http_post(
     url := 'https://YOUR-PROJECT-REF.supabase.co/functions/v1/scan-watchlist',
-    headers := jsonb_build_object(
-      'content-type', 'application/json',
-      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'watchlist_cron_secret')),
+    headers := jsonb_build_object('content-type', 'application/json', 'x-cron-secret', public.watchlist_cron_secret()),
     body := '{"action":"scan"}'::jsonb,
     timeout_milliseconds := 120000);
 $$);

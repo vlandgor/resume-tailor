@@ -22,7 +22,7 @@ export function htmlToText(html) {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h[1-6]|ul|ol|tr)>/gi, '\n')
     .replace(/<[^>]+>/g, ''))
-    .replace(/[ \t ]+/g, ' ')
+    .replace(/[ \t\u00a0]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -123,12 +123,14 @@ const LINK_PATTERNS = [
 ];
 const IGNORE_SLUGS = new Set(['embed', 'api', 'v1', 'js', 'jobs', 'job_board']);
 
+const safeDecode = s => { try { return decodeURIComponent(s); } catch { return s; } };
+
 export function findBoardLinks(text) {
   const found = [];
   for (const [ats, re] of LINK_PATTERNS) {
     const g = new RegExp(re.source, 'gi');
     for (const m of String(text || '').matchAll(g)) {
-      const slug = decodeURIComponent(m[1]).replace(/[^A-Za-z0-9._-].*$/, '');
+      const slug = safeDecode(m[1]).replace(/[^A-Za-z0-9._-].*$/, '');
       if (validSlug(slug) && !IGNORE_SLUGS.has(slug.toLowerCase()) && !found.some(f => f.ats === ats && f.slug === slug)) {
         found.push({ ats, slug });
       }
