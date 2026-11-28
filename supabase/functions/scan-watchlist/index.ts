@@ -65,7 +65,7 @@ async function saveScan(c: Company, postings: Posting[]) {
   const known = new Set(existing.map(r => r.external_id));
   const now = new Set(postings.map(p => p.external_id));
 
-  const rows = postings.map(p => ({ ...p, user_id: c.user_id, company_id: c.id, closed_at: null }));
+  const rows = postings.map(p => ({ ...p, user_id: c.user_id, company_id: c.id, source: c.ats, company_name: c.name, closed_at: null }));
   for (let i = 0; i < rows.length; i += 200) {
     must(await admin.from('job_leads').upsert(rows.slice(i, i + 200), { onConflict: 'company_id,external_id' }));
   }

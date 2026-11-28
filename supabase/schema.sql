@@ -108,3 +108,23 @@ grant update (name, careers_url, notes) on public.watch_companies to authenticat
 grant select, delete on public.job_leads to authenticated;
 grant update (status, application_id) on public.job_leads to authenticated;
 grant all on public.watch_companies, public.job_leads to service_role; -- the scan-watchlist function
+
+-- ---------- Job search (Himalayas / Adzuna) + AI match scores ----------
+-- Search results live in job_leads too (company_id null, company_name set). The job-search function
+-- scores new leads (watchlist ones as well) against your resume and search profile.
+alter table public.job_leads alter column company_id drop not null;
+alter table public.job_leads add column if not exists source       text not null default 'watchlist'; -- greenhouse | lever | ashby | himalayas | adzuna
+alter table public.job_leads add column if not exists company_name text not null default '';
+alter table public.job_leads add column if not exists salary       text not null default '';
+alter table public.job_leads add column if not exists expires_at   timestamptz;
+alter table public.job_leads add column if not exists score        int check (score between 0 and 100);
+alter table public.job_leads add column if not exists score_reason text;
+alter table public.job_leads add column if not exists scored_at    timestamptz;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'job_leads_user_source_external_key') then
+    alter table public.job_leads add constraint job_leads_user_source_external_key unique (user_id, source, external_id);
+  end if;
+end $$;
+create index if not exists job_leads_unscored_idx on public.job_leads (user_id, first_seen_at desc) where score is null;
+-- The function reads your resume and search profile to search and score (read-only).
+grant select on public.user_state to service_role;

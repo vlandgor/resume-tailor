@@ -7,7 +7,7 @@ import * as prompts from './prompts.js';
 import { extractResumeText, downloadDocx, printPdf, downloadBlob, fileBase } from './files.js';
 import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } from './docxTemplate.js';
 import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
-import { watch, makeMatcher, hasFilters, DEFAULT_FILTERS, BOARD_LABEL, boardUrl } from './watch.js';
+import { watch, makeMatcher, hasFilters, DEFAULT_FILTERS, BOARD_LABEL, boardUrl, isClosed, isSearchLead, dedupeLeads } from './watch.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main');
@@ -909,87 +909,121 @@ const ago = d => {
 };
 const getFilters = () => ({ ...DEFAULT_FILTERS, ...(store.getSettings().watch || {}) });
 const LEAD_TABS = { new: 'New', saved: 'Saved', started: 'Started', dismissed: 'Dismissed', all: 'All' };
-const jobsUi = { tab: 'new', company: '', onlyMatches: true, open: null };
+const jobsUi = { tab: 'new', source: '', onlyMatches: true, hideWeak: true, sort: 'best', open: null };
+const WEAK = 50;
+const getProfile = () => store.getSettings().profile || {};
+const hasProfile = () => !!String(getProfile().roles || '').trim();
 
 function scanSummary(r) {
   const parts = [`Checked ${r.scanned} compan${r.scanned === 1 ? 'y' : 'ies'}`, `${r.newLeads} new posting${r.newLeads === 1 ? '' : 's'}`];
   if (r.errors?.length) parts.push(`problems: ${r.errors.map(e => `${e.name} (${e.error})`).join('; ')}`);
   return parts.join(' · ');
 }
+function agentSummary(r) {
+  const parts = [];
+  if (r.search) parts.push(`Search: ${r.search.newLeads} new of ${r.search.found} found`);
+  if (r.score) parts.push(r.score.note || `${r.score.scored} scored`);
+  const errs = [...(r.search?.errors || []), ...(r.score?.errors || [])];
+  if (errs.length) parts.push(`problems: ${errs.join('; ')}`);
+  return parts.join(' · ');
+}
+const scoreBadge = l => (l.score == null ? ''
+  : `<span class="score ${l.score >= 75 ? 'hi' : l.score >= WEAK ? 'mid' : 'lo'}" title="Match score">${l.score}</span>`);
 
 async function viewJobs() {
   const seq = ++routeSeq;
   main.innerHTML = '<p class="muted">Loading jobs…</p>';
-  let companies, leads;
-  try { [companies, leads] = await Promise.all([watch.listCompanies(), watch.listLeads()]); }
+  let companies, all;
+  try { [companies, all] = await Promise.all([watch.listCompanies(), watch.listLeads()]); }
   catch (e) { if (seq === routeSeq) main.innerHTML = `<div class="narrow"><h1>Jobs</h1><p class="danger">${esc(e.message)}</p></div>`; return; }
   if (seq !== routeSeq) return;
 
   const byId = Object.fromEntries(companies.map(c => [c.id, c]));
+  const companyName = l => byId[l.company_id]?.name || l.company_name || '';
+  const leads = dedupeLeads(all, companyName);
   const filters = getFilters();
   const matches = makeMatcher(filters);
   const filtered = hasFilters(filters);
-  const inTab = l => (jobsUi.tab === 'all' ? true : l.status === jobsUi.tab)
-    && (jobsUi.tab !== 'new' || !l.closed_at); // closed postings drop out of "New" but stay in your lists
-  const visible = leads.filter(l => inTab(l)
-    && (!jobsUi.company || l.company_id === jobsUi.company)
-    && (!jobsUi.onlyMatches || !filtered || matches(l)));
-  const count = st => leads.filter(l => l.status === st && (st !== 'new' || !l.closed_at)
-    && (!jobsUi.onlyMatches || !filtered || matches(l))).length;
+  const anyScored = leads.some(l => l.score != null);
+  const keep = l => (!jobsUi.onlyMatches || !filtered || matches(l))
+    && (!jobsUi.hideWeak || l.score == null || l.score >= WEAK || l.status !== 'new');
+  const inTab = l => (jobsUi.tab === 'all' || l.status === jobsUi.tab) && (jobsUi.tab !== 'new' || !isClosed(l));
+  const inSource = l => !jobsUi.source || (jobsUi.source === '__search' ? isSearchLead(l) : l.company_id === jobsUi.source);
+  const visible = leads.filter(l => inTab(l) && inSource(l) && keep(l));
+  const time = l => new Date(l.posted_at || l.first_seen_at).getTime();
+  visible.sort(jobsUi.sort === 'best'
+    ? (a, b) => (b.score ?? -1) - (a.score ?? -1) || time(b) - time(a)
+    : (a, b) => time(b) - time(a));
+  const count = st => leads.filter(l => l.status === st && (st !== 'new' || !isClosed(l)) && inSource(l) && keep(l)).length;
+  const ready = companies.length || hasProfile();
 
   main.innerHTML = `<div class="narrow wide">
     <div class="page-head">
       <div><h1>Jobs</h1>
-        <p class="muted" style="margin:0">From the boards of ${companies.length} watched compan${companies.length === 1 ? 'y' : 'ies'}, checked daily.
-          <a href="#/watchlist">Manage watchlist →</a></p></div>
-      ${companies.length ? '<button id="j-scan">Check all now</button>' : ''}
+        <p class="muted" style="margin:0">Found by searching for your <a href="#/profile">target roles</a> and on the boards of
+          <a href="#/watchlist">${companies.length} watched compan${companies.length === 1 ? 'y' : 'ies'}</a>. Checked every morning, then scored against your resume.</p></div>
+      ${ready ? '<button id="j-run" class="primary">Check for new jobs</button>' : ''}
     </div>
-    ${companies.length ? `
+    ${ready ? `
       <nav class="tabs">${Object.entries(LEAD_TABS).map(([k, v]) => {
         const n = k === 'all' ? '' : count(k);
         return `<a href="#/jobs" data-tab="${k}" class="${k === jobsUi.tab ? 'active' : ''}">${v}${n ? ` (${n})` : ''}</a>`;
       }).join('')}</nav>
       <div class="toolbar">
-        <select id="j-company" style="width:auto"><option value="">All companies</option>${companies.map(c =>
-          `<option value="${c.id}" ${c.id === jobsUi.company ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        ${filtered ? `<label class="chk"><input type="checkbox" id="j-only" ${jobsUi.onlyMatches ? 'checked' : ''}> Only jobs matching my filters</label>`
-          : '<span class="muted" style="font-size:12px">No filters yet: showing every posting. <a href="#/watchlist">Add filters</a></span>'}
+        <select id="j-source" style="width:auto"><option value="">All sources</option>
+          <option value="__search" ${jobsUi.source === '__search' ? 'selected' : ''}>Job search</option>
+          ${companies.map(c => `<option value="${c.id}" ${c.id === jobsUi.source ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        <select id="j-sort" style="width:auto">
+          <option value="best" ${jobsUi.sort === 'best' ? 'selected' : ''}>Best match first</option>
+          <option value="new" ${jobsUi.sort === 'new' ? 'selected' : ''}>Newest first</option></select>
+        ${anyScored ? `<label class="chk"><input type="checkbox" id="j-weak" ${jobsUi.hideWeak ? 'checked' : ''}> Hide weak matches (under ${WEAK})</label>` : ''}
+        ${filtered ? `<label class="chk"><input type="checkbox" id="j-only" ${jobsUi.onlyMatches ? 'checked' : ''}> Only my keyword filters</label>` : ''}
       </div>
-      <div class="leads">${visible.map(l => leadRow(l, byId[l.company_id])).join('')
+      <div class="leads">${visible.map(l => leadRow(l, companyName(l))).join('')
         || `<p class="muted">${jobsUi.tab === 'new' ? 'Nothing new. You\'re all caught up.' : 'Nothing here.'}</p>`}</div>`
-    : `<div class="gen-panel"><h3 style="margin-top:0">Start your watchlist</h3>
-        <p class="muted">Add the companies you'd love to work for. Their job boards are checked every day and new openings land here.</p>
-        <a class="btn primary" href="#/watchlist">Add companies</a></div>`}
+    : `<div class="gen-panel"><h3 style="margin-top:0">Tell your agent what to look for</h3>
+        <p class="muted">Set your target roles and locations, and new jobs get found and ranked against your resume every morning.
+          You can also follow specific companies.</p>
+        <div class="row"><a class="btn primary" href="#/profile">Set up search profile</a><a class="btn" href="#/watchlist">Add companies</a></div></div>`}
   </div>`;
 
-  if (!companies.length) return;
+  if (!ready) return;
   main.querySelectorAll('[data-tab]').forEach(a => (a.onclick = e => { e.preventDefault(); jobsUi.tab = a.dataset.tab; jobsUi.open = null; viewJobs(); }));
-  $('#j-company').onchange = e => { jobsUi.company = e.target.value; viewJobs(); };
+  $('#j-source').onchange = e => { jobsUi.source = e.target.value; viewJobs(); };
+  $('#j-sort').onchange = e => { jobsUi.sort = e.target.value; viewJobs(); };
+  if ($('#j-weak')) $('#j-weak').onchange = e => { jobsUi.hideWeak = e.target.checked; viewJobs(); };
   if ($('#j-only')) $('#j-only').onchange = e => { jobsUi.onlyMatches = e.target.checked; viewJobs(); };
-  $('#j-scan').onclick = async e => {
-    busy(e.currentTarget, true, 'Checking boards…');
-    try { toast(scanSummary(await watch.scan())); } catch (err) { toast(err.message, true); }
+  $('#j-run').onclick = async e => {
+    const btn = e.currentTarget, msgs = [];
+    try {
+      busy(btn, true, 'Checking company boards…');
+      if (companies.length) msgs.push(scanSummary(await watch.scan()));
+      stepper(btn)(hasProfile() ? 'Searching and scoring… (up to a minute)' : 'Scoring…');
+      msgs.push(agentSummary(await watch.runAgent()));
+      toast(msgs.join('\n'));
+    } catch (err) { toast([...msgs, err.message].join('\n'), true); }
     if (location.hash === '#/jobs') viewJobs();
   };
 
   const leadById = Object.fromEntries(leads.map(l => [l.id, l]));
   main.querySelectorAll('.lead').forEach(el => {
     const lead = leadById[el.dataset.id];
-    el.querySelector('.lead-main').onclick = () => toggleLead(el, lead, byId[lead.company_id]);
+    el.querySelector('.lead-main').onclick = () => toggleLead(el, lead, companyName(lead));
   });
   if (jobsUi.open && leadById[jobsUi.open]) {
     const el = main.querySelector(`.lead[data-id="${jobsUi.open}"]`);
-    if (el) toggleLead(el, leadById[jobsUi.open], byId[leadById[jobsUi.open].company_id], true);
+    if (el) toggleLead(el, leadById[jobsUi.open], companyName(leadById[jobsUi.open]), true);
   }
 }
 
-function leadRow(l, c) {
-  const meta = [c?.name, l.location, l.posted_at ? `posted ${ago(l.posted_at)}` : `found ${ago(l.first_seen_at)}`].filter(Boolean);
+function leadRow(l, company) {
+  const meta = [company, l.location, l.salary, l.posted_at ? `posted ${ago(l.posted_at)}` : `found ${ago(l.first_seen_at)}`].filter(Boolean);
   return `<div class="lead" data-id="${l.id}">
     <button class="lead-main" aria-expanded="false">
       <span class="lead-title">${esc(l.title)}</span>
       <span class="lead-meta">${meta.map(esc).join(' · ')}</span>
-      <span class="lead-badges">${l.closed_at ? '<span class="tag closed">Closed</span>' : ''}${l.status !== 'new' && jobsUi.tab === 'all' ? `<span class="tag">${esc(LEAD_TABS[l.status])}</span>` : ''}</span>
+      ${l.score_reason ? `<span class="lead-reason">${esc(l.score_reason)}</span>` : ''}
+      <span class="lead-badges">${isClosed(l) ? '<span class="tag closed">Closed</span>' : ''}${l.status !== 'new' && jobsUi.tab === 'all' ? `<span class="tag">${esc(LEAD_TABS[l.status])}</span>` : ''}${scoreBadge(l)}</span>
     </button>
     <div class="lead-body" hidden></div>
   </div>`;
@@ -1003,12 +1037,18 @@ async function toggleLead(el, lead, company, forceOpen = false) {
   btn.setAttribute('aria-expanded', 'true');
   jobsUi.open = lead.id;
   const app = lead.application_id && store.getApp(lead.application_id);
+  const credit = lead.source === 'himalayas'
+    ? '<p class="credit">Remote job via <a href="https://himalayas.app" target="_blank" rel="noopener">Himalayas</a>.</p>'
+    : lead.source === 'adzuna'
+      ? '<p class="credit">Via <a href="https://www.adzuna.ca" target="_blank" rel="noopener">Adzuna</a>, which only shares a snippet of the description. Tailoring opens the job tab so you can paste the full posting first.</p>'
+      : '';
   body.innerHTML = `<div class="row lead-actions">
       ${app ? `<a class="btn primary" href="#/app/${app.id}">Open application</a>` : '<button class="primary" data-act="tailor">Tailor resume →</button>'}
       ${lead.url ? `<a class="btn" href="${esc(lead.url)}" target="_blank" rel="noopener">Open posting ↗</a>` : ''}
       ${lead.status === 'saved' ? '<button data-act="new">Unsave</button>' : '<button data-act="saved">Save</button>'}
       ${lead.status === 'dismissed' ? '<button data-act="new">Restore</button>' : '<button data-act="dismissed">Not interested</button>'}
     </div>
+    ${credit}
     <div class="lead-desc muted">Loading description…</div>`;
 
   body.querySelectorAll('[data-act]').forEach(b => (b.onclick = async () => {
@@ -1018,11 +1058,14 @@ async function toggleLead(el, lead, company, forceOpen = false) {
         busy(b, true, 'Opening…');
         const description = await watch.getDescription(lead.id);
         const a = store.createApp({
-          jobUrl: lead.url, title: lead.title, company: company?.name || '',
-          jobText: [lead.title, [company?.name, lead.location].filter(Boolean).join(' · '), '', description].join('\n').trim(),
+          jobUrl: lead.url, title: lead.title, company,
+          jobText: [lead.title, [company, lead.location, lead.salary].filter(Boolean).join(' · '), '', description].join('\n').trim(),
         });
         await watch.setStatus(lead.id, 'started', a.id);
-        location.hash = `#/app/${a.id}`;
+        if (lead.source === 'adzuna') {
+          location.hash = `#/app/${a.id}/job`;
+          toast('Open the posting, copy the full description and paste it here, then tailor.');
+        } else location.hash = `#/app/${a.id}`;
         return;
       }
       await watch.setStatus(lead.id, act);
@@ -1034,8 +1077,77 @@ async function toggleLead(el, lead, company, forceOpen = false) {
   try {
     const d = await watch.getDescription(lead.id);
     const box = body.querySelector('.lead-desc');
-    if (box) { box.className = 'lead-desc'; box.textContent = d || 'No description on the board. Open the posting.'; }
+    if (box) { box.className = 'lead-desc'; box.textContent = d || 'No description available. Open the posting.'; }
   } catch (e) { const box = body.querySelector('.lead-desc'); if (box) box.textContent = e.message; }
+}
+
+// ---------- search profile: what the agent looks for ----------
+function viewProfile() {
+  const p = { roles: '', locations: '', country: 'CA', remote: true, seniority: '', salaryMin: '', mustHave: '', dealbreakers: '', notes: '', ...getProfile() };
+  main.innerHTML = `<div class="narrow">
+    <h1>Search profile</h1>
+    <p class="muted">What your agent looks for. Every morning it searches for these roles (remote jobs on Himalayas, local jobs on Adzuna),
+      then scores each new job, including ones from your watchlist, against your base resume and this profile.</p>
+
+    <div class="gen-panel">
+      <b>Fill from my resume</b>
+      <p class="muted" style="margin:4px 0 10px">Drafts this page from your base resume with the model you pick. Review it before saving.</p>
+      <div class="row">${pickerHTML('p')}<button id="p-fill">Fill from resume</button></div>
+    </div>
+
+    <label>Target roles <span class="muted">(comma-separated, up to 5; each one is a search)</span></label>
+    <input id="p-roles" value="${esc(p.roles)}" placeholder="e.g. Unity Developer, Gameplay Programmer, C++ Engine Programmer">
+    <div class="grid2">
+      <div><label>Locations <span class="muted">(up to 3, for local jobs)</span></label>
+        <input id="p-locations" value="${esc(p.locations)}" placeholder="e.g. Toronto, Barrie"></div>
+      <div><label>Country <span class="muted">(2-letter code)</span></label>
+        <input id="p-country" value="${esc(p.country)}" maxlength="2" placeholder="CA"></div>
+    </div>
+    <label class="chk" style="margin-top:12px"><input type="checkbox" id="p-remote" ${p.remote !== false ? 'checked' : ''}> Include remote jobs open to my country</label>
+    <div class="grid2">
+      <div><label>Seniority</label><input id="p-seniority" value="${esc(p.seniority)}" placeholder="e.g. Mid or Senior, not Lead"></div>
+      <div><label>Minimum salary</label><input id="p-salary" value="${esc(p.salaryMin)}" placeholder="e.g. 100K CAD"></div>
+    </div>
+    <label>Must have</label>
+    <input id="p-must" value="${esc(p.mustHave)}" placeholder="e.g. hybrid at most 2 days in office, full-time">
+    <label>Dealbreakers <span class="muted">(comma-separated; a match in the title or company scores 0)</span></label>
+    <input id="p-deal" value="${esc(p.dealbreakers)}" placeholder="e.g. gambling, casino, crypto, unpaid">
+    <label>Anything else your agent should know</label>
+    <textarea id="p-notes" rows="4" placeholder="e.g. Prefer product companies over agencies. Open to tools/engine roles outside games.">${esc(p.notes)}</textarea>
+    <div style="margin-top:16px"><button id="p-save" class="primary">Save profile</button></div>
+  </div>`;
+  const getModel = initPicker('p');
+
+  const read = () => ({
+    roles: $('#p-roles').value.trim(), locations: $('#p-locations').value.trim(),
+    country: ($('#p-country').value.trim() || 'CA').toUpperCase(), remote: $('#p-remote').checked,
+    seniority: $('#p-seniority').value.trim(), salaryMin: $('#p-salary').value.trim(),
+    mustHave: $('#p-must').value.trim(), dealbreakers: $('#p-deal').value.trim(), notes: $('#p-notes').value.trim(),
+  });
+  $('#p-save').onclick = () => {
+    const profile = read();
+    if (!profile.roles) return toast('Add at least one target role', true);
+    try { store.saveSettings({ ...store.getSettings(), profile }); toast('Profile saved. New jobs will be found and scored with it.'); }
+    catch (e) { toast(e.message, true); }
+  };
+  $('#p-fill').onclick = async e => {
+    const btn = e.currentTarget;
+    let m;
+    try { m = getModel(); } catch (err) { return toast(err.message, true); }
+    const resume = store.getBaseResume().text;
+    if (!resume.trim()) return toast('Add your base resume first', true);
+    busy(btn, true, 'Reading resume…');
+    try {
+      const raw = await complete({ ...m, settings: store.getSettings(), system: prompts.PROFILE_SYSTEM, user: prompts.profileUser({ resume }) });
+      const f = prompts.parseProfile(raw);
+      if (!f) throw new Error('The model did not return a usable profile. Try again or pick another model.');
+      const set = (sel, v) => { if (v && !$(sel).value.trim()) $(sel).value = v; }; // never overwrite what you typed
+      set('#p-roles', f.roles); set('#p-locations', f.locations); set('#p-seniority', f.seniority);
+      if (f.country && !$('#p-country').value.trim()) $('#p-country').value = f.country;
+      toast('Drafted from your resume. Check it, then Save profile.');
+    } catch (err) { toast(err.message, true); }
+    busy(btn, false);
+  };
 }
 
 async function viewWatchlist() {
@@ -1181,6 +1293,7 @@ function route() {
   else if (view === 'settings') viewSettings();
   else if (view === 'jobs') viewJobs();
   else if (view === 'watchlist') viewWatchlist();
+  else if (view === 'profile') viewProfile();
   else viewNew();
   migrationBanner();
 }

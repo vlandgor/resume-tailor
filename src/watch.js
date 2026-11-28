@@ -13,13 +13,13 @@ export const boardUrl = (ats, slug) => ({
 }[ats] || '');
 
 // Calls the Edge Function; turns its error responses into readable messages.
-async function callScanner(body) {
-  const { data, error } = await sb.functions.invoke('scan-watchlist', { body });
+async function callFn(name, body) {
+  const { data, error } = await sb.functions.invoke(name, { body });
   if (!error) return data;
   let msg = error.message;
   try { msg = (await error.context.json()).error || msg; } catch { /* not JSON */ }
   if (/failed to send|not found|404/i.test(msg)) {
-    msg = 'The scan-watchlist function isn\'t reachable. Deploy it first (README → Company watchlist).';
+    msg = `The ${name} function isn't reachable. Deploy it first (see README).`;
   }
   throw new Error(msg);
 }
@@ -32,20 +32,20 @@ export const watch = {
       .order('name'));
   },
   // input: a careers/job link or a company name -> { ats, slug, name, openJobs }
-  detect(input) { return callScanner({ action: 'detect', input }); },
+  detect(input) { return callFn('scan-watchlist', { action: 'detect', input }); },
   async addCompany({ name, ats, slug, careersUrl = '' }) {
     const row = must(await sb.from('watch_companies').insert({ name, ats, slug, careers_url: careersUrl }).select().single());
     return row;
   },
   async renameCompany(id, name) { must(await sb.from('watch_companies').update({ name }).eq('id', id)); },
   async removeCompany(id) { must(await sb.from('watch_companies').delete().eq('id', id)); },
-  scan(companyId) { return callScanner({ action: 'scan', ...(companyId ? { companyId } : {}) }); },
+  scan(companyId) { return callFn('scan-watchlist', { action: 'scan', ...(companyId ? { companyId } : {}) }); },
 
   // ---------- leads ----------
   // Everything except descriptions (those are loaded when a lead is opened).
   async listLeads() {
     return must(await sb.from('job_leads')
-      .select('id, company_id, title, location, url, posted_at, first_seen_at, closed_at, status, application_id')
+      .select('id, company_id, source, company_name, title, location, url, salary, posted_at, expires_at, first_seen_at, closed_at, status, application_id, score, score_reason')
       .order('first_seen_at', { ascending: false })
       .order('posted_at', { ascending: false, nullsFirst: false })
       .limit(2000));
@@ -53,6 +53,8 @@ export const watch = {
   async getDescription(id) {
     return must(await sb.from('job_leads').select('description').eq('id', id).single()).description;
   },
+  // Job search + AI scoring (job-search function): searches by your search profile, then scores new leads.
+  runAgent() { return callFn('job-search', { action: 'run' }); },
   async setStatus(id, status, applicationId) {
     must(await sb.from('job_leads').update({ status, ...(applicationId ? { application_id: applicationId } : {}) }).eq('id', id));
   },
@@ -73,4 +75,15 @@ export function makeMatcher(f = DEFAULT_FILTERS) {
     return true;
   };
 }
+export const SOURCE_LABEL = { ...BOARD_LABEL, himalayas: 'Himalayas', adzuna: 'Adzuna' };
+export const isSearchLead = l => !l.company_id;
+export const isClosed = l => !!l.closed_at || (!!l.expires_at && new Date(l.expires_at) < new Date());
+
+// Same job found by search and on a watched board: keep the watchlist copy.
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export function dedupeLeads(leads, companyName) {
+  const seen = new Set(leads.filter(l => !isSearchLead(l)).map(l => `${norm(l.title)}|${norm(companyName(l))}`));
+  return leads.filter(l => !isSearchLead(l) || !seen.has(`${norm(l.title)}|${norm(companyName(l))}`));
+}
+
 export const hasFilters = f => !!(words(f?.include).length || words(f?.exclude).length || words(f?.locations).length);
