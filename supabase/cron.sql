@@ -31,4 +31,14 @@ select cron.schedule('scan-watchlist-daily', '17 11 * * *', $$
     timeout_milliseconds := 120000);
 $$);
 
+-- Job search + AI scoring, 15 minutes later so new watchlist jobs get scored in the same morning.
+select cron.unschedule('job-search-daily') where exists (select 1 from cron.job where jobname = 'job-search-daily');
+select cron.schedule('job-search-daily', '32 11 * * *', $$
+  select net.http_post(
+    url := 'https://YOUR-PROJECT-REF.supabase.co/functions/v1/job-search',
+    headers := jsonb_build_object('content-type', 'application/json', 'x-cron-secret', public.watchlist_cron_secret()),
+    body := '{"action":"run"}'::jsonb,
+    timeout_milliseconds := 300000);
+$$);
+
 -- Check it ran (the next day): select status_code, content from net._http_response order by created desc limit 5;

@@ -210,7 +210,14 @@ button.google { width: 100%; justify-content: center; gap: 10px; padding: 9px 14
 .lead-main:hover { background: #f7f8fa; }
 .lead-title { grid-area: title; font-weight: 600; }
 .lead-meta { grid-area: meta; font-size: 12px; color: var(--muted); font-weight: 400; }
+.lead-main { grid-template-areas: "title badges" "meta badges" "reason badges"; }
 .lead-badges { grid-area: badges; display: flex; gap: 6px; align-items: center; }
+.lead-reason { grid-area: reason; font-size: 12px; color: #4a4f59; font-weight: 400; font-style: italic; }
+.score { min-width: 34px; text-align: center; font-weight: 700; font-size: 13px; padding: 3px 7px; border-radius: 8px; }
+.score.hi { background: #e3f4e8; color: #1f6b3a; }
+.score.mid { background: #fff3d6; color: #7a5a10; }
+.score.lo { background: #eceef2; color: var(--muted); }
+.credit { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
 .tag { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: #eceef2; color: var(--muted); }
 .tag.closed { background: #fbe4e4; color: var(--danger); }
 .lead-body { border-top: 1px solid var(--line); padding: 12px 14px; }

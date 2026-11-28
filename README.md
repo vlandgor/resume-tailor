@@ -93,6 +93,21 @@ Using it:
 - **Filters** (same page): words the title must include, words to hide, and locations. They're applied when you browse, so changing them never loses postings.
 - **Jobs** → *New / Saved / Started / Dismissed*. Open a posting to read it; *Tailor resume →* creates an application with the job description filled in. Postings that disappear from the board are marked *Closed*.
 
+## Job search + AI match scores
+
+Your agent also searches for jobs by your **Search profile** (target roles, locations, seniority, dealbreakers) and scores every new job, including watchlist ones, from 0 to 100 against your base resume, with a one-line reason. **Jobs** sorts by best match and can hide weak matches.
+
+- **Remote jobs**: [Himalayas](https://himalayas.app) public API (no key). Jobs show a "via Himalayas" credit, as its terms ask.
+- **Local jobs** (optional): [Adzuna](https://developer.adzuna.com). Register for a free app ID and key. Adzuna only shares a snippet of each description, so *Tailor resume* opens the job tab for you to paste the full posting first.
+- **Scoring** runs server-side with Claude (`claude-haiku-5-5` by default, about 8 jobs per request), at most 100 jobs per user per day.
+
+Setup:
+1. Re-run [`supabase/schema.sql`](supabase/schema.sql) (adds the search and score columns).
+2. Deploy: `npx supabase functions deploy job-search --no-verify-jwt --project-ref YOUR-PROJECT-REF`
+3. Secrets (*Edge Functions → Secrets*): `ANTHROPIC_API_KEY` (required for scores; set a monthly spend limit in the Anthropic console). Optional: `ADZUNA_APP_ID` + `ADZUNA_APP_KEY`, `SCORE_MODEL`, `SCORE_DAILY_LIMIT`.
+4. Re-run [`supabase/cron.sql`](supabase/cron.sql): it also schedules `job-search-daily` at 11:32 UTC.
+5. In the app: **Search profile** → *Fill from resume* (or type it) → *Save*. Then **Jobs** → *Check for new jobs*.
+
 ## Ollama (optional, local models)
 
 ```bash
@@ -118,4 +133,5 @@ npm run build   # production build into dist/
 - `src/supabase.js`, `supabase/schema.sql`: database client and schema
 - `src/watch.js`: watchlist and job leads (data + filters)
 - `supabase/functions/scan-watchlist/`: Edge Function that reads the job boards (`boards.js` holds the parsers; test with `node --test supabase/functions/scan-watchlist/boards.test.mjs`)
+- `supabase/functions/job-search/`: Edge Function for job search + AI scoring (`sources.js` holds the parsers and the scoring prompt; test with `node --test supabase/functions/job-search/sources.test.mjs`)
 - `src/app.js`, `src/styles.css`: UI

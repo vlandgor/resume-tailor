@@ -205,3 +205,20 @@ export function parseReply(raw) {
   const m = s => raw.match(new RegExp(`<${s}>([\\s\\S]*?)</${s}>`, 'i'))?.[1].trim();
   return { reply: m('reply') ?? raw.trim(), notes: m('notes') || '' };
 }
+
+// ---------- search profile drafted from the resume ----------
+export const PROFILE_SYSTEM = `You help a job seeker set up a job search. From their resume, propose search settings.
+
+Respond with exactly these tags and nothing else:
+<roles>2–5 job titles to search for, comma-separated, the way employers title such jobs (e.g. "Unity Developer, Gameplay Programmer")</roles>
+<locations>The city (and nearby cities) the candidate is based in, from the resume, comma-separated; empty if unknown</locations>
+<country>2-letter ISO country code of where they are based; empty if unknown</country>
+<seniority>Their likely level, e.g. "Mid or Senior"</seniority>`;
+
+export const profileUser = ({ resume }) => `<resume>\n${resume}\n</resume>`;
+
+export function parseProfile(raw) {
+  const m = s => raw.match(new RegExp(`<${s}>([\\s\\S]*?)</${s}>`, 'i'))?.[1].trim() || '';
+  const out = { roles: m('roles'), locations: m('locations'), country: m('country').slice(0, 2).toUpperCase(), seniority: m('seniority') };
+  return out.roles ? out : null;
+}
