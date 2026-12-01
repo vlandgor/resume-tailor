@@ -7,6 +7,7 @@ import * as prompts from './prompts.js';
 import { extractResumeText, downloadDocx, printPdf, downloadBlob, fileBase } from './files.js';
 import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } from './docxTemplate.js';
 import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
+import * as prof from './profile.js';
 import { watch, makeMatcher, hasFilters, DEFAULT_FILTERS, BOARD_LABEL, boardUrl } from './watch.js';
 
 const $ = s => document.querySelector(s);
@@ -41,6 +42,7 @@ async function measure(a) {
   return measureMdPages(a.resumeMd);
 }
 
+const profileText = () => prof.profileToText(store.getProfile());
 const resumeAsText = a => (a.mode === 'docx' ? linesToPlain(a.lines) : a.resumeMd);
 
 // ---------- AI actions ----------
@@ -54,7 +56,7 @@ async function tailor(id, { provider, model, instructions = '' }, onStep = () =>
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: docx ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
-    user: prompts.tailorUser({ baseResume: docx ? base.lines : base.text, jobText: a.jobText, instructions, basePages: base.pages }),
+    user: prompts.tailorUser({ baseResume: docx ? base.lines : base.text, profile: profileText(), jobText: a.jobText, instructions, basePages: base.pages }),
   });
 
   let fields;
@@ -112,7 +114,7 @@ async function writeCover(id, { provider, model, instructions = '' }) {
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: prompts.COVER_SYSTEM,
-    user: prompts.coverUser({ resume, jobText: a.jobText, company: a.company, title: a.title, instructions }),
+    user: prompts.coverUser({ resume, profile: profileText(), jobText: a.jobText, company: a.company, title: a.title, instructions }),
   });
   return store.patchApp(id, { coverMd: prompts.parseCover(raw), coverModel: `${provider}/${model}` });
 }
@@ -129,7 +131,7 @@ function renderList() {
         <span class="status st-${a.status}">${a.status}</span></div>
     </a>`).join('') || `<div class="empty">${q ? 'No matches' : 'No applications yet'}</div>`;
   document.querySelectorAll('[data-nav]').forEach(el =>
-    el.classList.toggle('active', location.hash === `#/${el.dataset.nav}`));
+    el.classList.toggle('active', location.hash === `#/${el.dataset.nav}` || location.hash.startsWith(`#/${el.dataset.nav}/`)));
 }
 $('#search').oninput = renderList;
 
@@ -508,7 +510,7 @@ async function draftReply(id, { provider, model, instructions = '' }) {
     provider, model, settings: store.getSettings(),
     system: prompts.REPLY_SYSTEM,
     user: prompts.replyUser({
-      resume: resumeAsText(a) || store.getBaseResume().text,
+      resume: resumeAsText(a) || store.getBaseResume().text, profile: profileText(),
       jobText: a.jobText, company: a.company, title: a.title, notes: a.notes, thread, instructions,
     }),
   });
@@ -744,6 +746,213 @@ function viewResume() {
       }
       viewResume();
     } catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------- career profile: everything you've done; the tailorer picks from it ----------
+const openEntries = new Set(); // which entry cards are expanded (kept while the page is open)
+
+function viewProfile(tab = 'experience') {
+  const TABS = { experience: 'Experience', projects: 'Projects', skills: 'Skills', education: 'Education', notes: 'Notes' };
+  if (!TABS[tab]) tab = 'experience';
+  const p = store.getProfile();
+  const count = k => (k === 'notes' ? '' : p[k].length ? ` (${p[k].length})` : '');
+  const empty = prof.isProfileEmpty(p);
+
+  main.innerHTML = `<div class="narrow wide">
+    <h1>Career profile</h1>
+    <p class="muted">Everything you've done, not just what fits on two pages. When tailoring, the AI picks the roles, projects,
+      achievements and skills that fit each job from here, and fills them into your base resume's design.
+      Edits save automatically.</p>
+    <details class="changes" id="p-import" ${empty ? 'open' : ''}>
+      <summary>Fill from base resume (AI)</summary>
+      <p class="muted" style="margin:8px 0">Reads your base resume and adds its roles, projects, education and skills here as a starting point.
+        ${empty ? '' : 'Entries you already have stay; new ones are added (check for duplicates).'}</p>
+      <div class="row" style="flex-wrap:wrap">${pickerHTML('pi')}<button id="pi-go" class="primary">Fill from base resume</button></div>
+    </details>
+    <nav class="tabs">${Object.entries(TABS).map(([k, v]) =>
+      `<a href="#/profile/${k}" class="${k === tab ? 'active' : ''}">${v}${count(k)}</a>`).join('')}</nav>
+    <section id="pBody"></section>
+  </div>`;
+
+  const save = () => {
+    store.saveProfile(p);
+    main.querySelectorAll('nav.tabs a').forEach(a => { const k = a.getAttribute('href').split('/')[2]; a.textContent = TABS[k] + count(k); });
+  };
+  const getModel = initPicker('pi');
+  $('#pi-go').onclick = e => {
+    const base = store.getBaseResume();
+    if (!base.text.trim()) return toast('Add your base resume first (sidebar → Base resume).', true);
+    runAction(e.currentTarget, getModel, 'Reading your resume…', async m => {
+      const raw = await complete({
+        ...m, settings: store.getSettings(),
+        system: prompts.PROFILE_IMPORT_SYSTEM, user: prompts.profileImportUser(base.text),
+      });
+      const found = prof.fromExtracted(prompts.parseProfileImport(raw));
+      store.saveProfile(prof.mergeProfile(store.getProfile(), found));
+      toast(`Added ${found.experience.length} roles, ${found.projects.length} projects, ${found.education.length} education entries and ${found.skills.length} skills`);
+    });
+  };
+
+  const body = $('#pBody');
+  if (tab === 'skills') return renderSkills(p, save, body);
+  if (tab === 'notes') {
+    body.innerHTML = `<p class="muted" style="margin-top:0">Anything else worth knowing that isn't a resume line: stories you'd tell in an interview,
+      why you left a job, what kind of work you want, things you're proud of, constraints (relocation, remote, notice period).
+      The AI uses it as context for tailoring, cover letters and recruiter replies, and never copies it as-is.</p>
+      <textarea id="p-notes" class="big">${esc(p.notes)}</textarea>`;
+    $('#p-notes').oninput = e => { p.notes = e.target.value; save(); };
+    return;
+  }
+  renderEntries(tab, p, save, body);
+}
+
+function renderEntries(kind, p, save, body) {
+  const cfg = prof.KINDS[kind];
+  const list = p[kind];
+  const F = cfg.fields;
+  const input = (e, f, attrs = '') => (F[f] ? `<div><label>${F[f]}</label><input data-f="${f}" value="${esc(e[f])}" ${attrs}></div>` : '');
+  const card = (e, i) => `<details class="entry" data-id="${e.id}" ${openEntries.has(e.id) ? 'open' : ''}>
+    <summary><span class="entry-title">${esc(prof.entryLabel(e))}</span><span class="muted entry-dates">${esc(prof.dates(e))}</span></summary>
+    <div class="entry-body">
+      <div class="grid2">${input(e, 'title')}${input(e, 'org')}</div>
+      <div class="grid3">${input(e, 'location')}${input(e, 'start', 'placeholder="e.g. Mar 2021"')}${input(e, 'end', 'placeholder="e.g. Present"')}</div>
+      ${input(e, 'link', 'type="url" placeholder="https://…"')}
+      ${F.tech ? `<label>${F.tech} <span class="muted">(comma-separated)</span></label>
+        <input data-f="tech" value="${esc(e.tech)}" placeholder="e.g. Unity, C#, Firebase, Photon">` : ''}
+      <label>${F.bullets} <span class="muted">(one per line, resume-ready; add all of them, the AI picks)</span></label>
+      <textarea data-f="bullets" rows="${Math.max(4, e.bullets.split('\n').length + 1)}" placeholder="Built … which led to …">${esc(e.bullets)}</textarea>
+      <label>${F.details} <span class="muted">(optional: context that isn't resume text: team size, why, constraints, decisions)</span></label>
+      <textarea data-f="details" rows="3">${esc(e.details)}</textarea>
+      <div class="row entry-actions">
+        <button data-act="up" ${i === 0 ? 'disabled' : ''} title="Move up">↑</button>
+        <button data-act="down" ${i === list.length - 1 ? 'disabled' : ''} title="Move down">↓</button>
+        <span style="flex:1"></span>
+        <button data-act="del" class="danger">Delete ${cfg.one}</button>
+      </div>
+    </div>
+  </details>`;
+
+  body.innerHTML = `<div class="row" style="margin-bottom:12px">
+      <button id="p-add" class="primary">+ Add ${cfg.one}</button>
+      <span class="spacer" style="flex:1"></span>
+      ${list.length > 1 ? '<button id="p-expand">Expand all</button><button id="p-collapse">Collapse all</button>' : ''}
+    </div>
+    <div class="entries">${list.map(card).join('') || `<p class="muted">Nothing here yet.</p>`}</div>`;
+
+  const rerender = () => renderEntries(kind, p, save, body);
+  const find = el => {
+    const box = el.closest('.entry');
+    return box && { box, i: list.findIndex(x => x.id === box.dataset.id) };
+  };
+  $('#p-add').onclick = () => {
+    const e = prof.emptyEntry();
+    list.unshift(e);
+    openEntries.add(e.id);
+    save();
+    rerender();
+    body.querySelector('.entry input')?.focus();
+  };
+  const all = open => () => { list.forEach(e => (open ? openEntries.add(e.id) : openEntries.delete(e.id))); rerender(); };
+  if ($('#p-expand')) { $('#p-expand').onclick = all(true); $('#p-collapse').onclick = all(false); }
+
+  body.querySelectorAll('.entry').forEach(d => (d.ontoggle = () => (d.open ? openEntries.add(d.dataset.id) : openEntries.delete(d.dataset.id))));
+  body.oninput = ev => {
+    const f = ev.target.dataset.f, hit = find(ev.target);
+    if (!f || !hit) return;
+    const e = list[hit.i];
+    e[f] = ev.target.value;
+    hit.box.querySelector('.entry-title').textContent = prof.entryLabel(e);
+    hit.box.querySelector('.entry-dates').textContent = prof.dates(e);
+    save();
+  };
+  body.onclick = ev => {
+    const act = ev.target.dataset?.act, hit = act && find(ev.target);
+    if (!hit) return;
+    const { i } = hit;
+    if (act === 'del') {
+      if (!confirm(`Delete "${prof.entryLabel(list[i])}"?`)) return;
+      const [gone] = list.splice(i, 1);
+      p.skills.forEach(s => (s.used = s.used.filter(id => id !== gone.id)));
+    } else {
+      const j = act === 'up' ? i - 1 : i + 1;
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    save();
+    rerender();
+  };
+}
+
+function renderSkills(p, save, body) {
+  const work = [...p.experience.map(e => ({ e, k: 'Experience' })), ...p.projects.map(e => ({ e, k: 'Projects' }))];
+  const byId = new Map(work.map(w => [w.e.id, w.e]));
+  const cats = [...new Set(p.skills.map(s => s.category.trim()).filter(Boolean))].sort();
+  const missing = prof.missingSkills(p);
+  const usedLabel = s => s.used.map(id => byId.get(id)).filter(Boolean).map(e => e.title || 'Untitled').join(', ') || 'not linked yet';
+  const row = s => `<div class="skill" data-id="${s.id}">
+    <div class="skill-fields">
+      <input data-f="name" value="${esc(s.name)}" placeholder="Skill">
+      <input data-f="category" value="${esc(s.category)}" list="p-cats" placeholder="Category">
+      <select data-f="level" title="Level">${prof.LEVELS.map(l => `<option value="${l}" ${l === s.level ? 'selected' : ''}>${l || 'Level…'}</option>`).join('')}</select>
+      <input data-f="years" value="${esc(s.years)}" placeholder="Years" inputmode="decimal">
+      <button class="icon-btn" data-act="del" title="Delete skill" aria-label="Delete skill">✕</button>
+    </div>
+    <details class="used">
+      <summary>Used in: <span class="used-label ${s.used.length ? '' : 'muted'}">${esc(usedLabel(s))}</span></summary>
+      <div class="used-list">${work.length ? work.map(({ e, k }) => `<label class="chk"><input type="checkbox" data-use="${e.id}" ${s.used.includes(e.id) ? 'checked' : ''}>
+        ${esc(prof.entryLabel(e))} <span class="muted">· ${k}</span></label>`).join('') : '<span class="muted">Add experience or projects first.</span>'}</div>
+    </details>
+  </div>`;
+
+  body.innerHTML = `<p class="muted" style="margin-top:0">Link each skill to the work that proves it. The AI only claims skills that are backed up,
+    and leads with the ones used in recent, relevant work.</p>
+    <div class="row" style="margin-bottom:12px; flex-wrap:wrap">
+      <button id="s-add" class="primary">+ Add skill</button>
+      ${missing.length ? `<button id="s-fill" title="${esc(missing.map(s => s.name).join(', '))}">Add ${missing.length} from Technologies fields</button>` : ''}
+      <span style="flex:1"></span>
+      <input id="s-filter" placeholder="Filter skills…" style="max-width:220px">
+      ${p.skills.length > 1 ? '<button id="s-sort">Sort by category</button>' : ''}
+    </div>
+    <datalist id="p-cats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <div class="skills">${p.skills.map(row).join('') || '<p class="muted">No skills yet.</p>'}</div>`;
+
+  const rerender = () => renderSkills(p, save, body);
+  const find = el => p.skills.find(s => s.id === el.closest('.skill')?.dataset.id);
+  $('#s-add').onclick = () => { p.skills.unshift(prof.emptySkill()); save(); rerender(); body.querySelector('.skill input')?.focus(); };
+  if ($('#s-fill')) $('#s-fill').onclick = () => { p.skills.push(...missing); save(); rerender(); toast(`Added ${missing.length} skills, linked to where they're used`); };
+  if ($('#s-sort')) $('#s-sort').onclick = () => {
+    p.skills.sort((a, b) => (a.category || '￿').localeCompare(b.category || '￿') || a.name.localeCompare(b.name));
+    save();
+    rerender();
+  };
+  $('#s-filter').oninput = e => {
+    const q = e.target.value.toLowerCase();
+    body.querySelectorAll('.skill').forEach(el => {
+      const s = find(el);
+      el.hidden = !!q && !`${s.name} ${s.category}`.toLowerCase().includes(q);
+    });
+  };
+  const onEdit = ev => {
+    const s = find(ev.target);
+    if (!s) return;
+    if (ev.target.dataset.f) s[ev.target.dataset.f] = ev.target.value;
+    else if (ev.target.dataset.use) {
+      const id = ev.target.dataset.use;
+      s.used = ev.target.checked ? [...s.used, id] : s.used.filter(x => x !== id);
+      const lbl = ev.target.closest('.skill').querySelector('.used-label');
+      lbl.textContent = usedLabel(s);
+      lbl.classList.toggle('muted', !s.used.length);
+    } else return;
+    save();
+  };
+  body.querySelector('.skills').oninput = onEdit;
+  body.querySelector('.skills').onclick = ev => {
+    if (ev.target.dataset?.act !== 'del') return;
+    const s = find(ev.target);
+    if (s.name && !confirm(`Delete "${s.name}"?`)) return;
+    p.skills.splice(p.skills.indexOf(s), 1);
+    save();
+    rerender();
   };
 }
 
@@ -1178,6 +1387,7 @@ function route() {
   renderList();
   if (view === 'app' && id) viewApp(id, tab);
   else if (view === 'resume') viewResume();
+  else if (view === 'profile') viewProfile(id);
   else if (view === 'settings') viewSettings();
   else if (view === 'jobs') viewJobs();
   else if (view === 'watchlist') viewWatchlist();

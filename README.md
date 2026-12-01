@@ -34,6 +34,17 @@ Forgotten password: *Forgot password?* on the sign-in screen emails a reset link
    From Google Docs: *File → Download → Microsoft Word (.docx)*.
    PDF/TXT/pasted text also work, but then a built-in plain layout is used.
 
+## Career profile
+
+The base resume is your design and a good default; the **career profile** is everything you've done. When tailoring, the AI picks the roles, projects, achievements and skills that fit the job from the profile and writes them into your base resume's design (in DOCX mode it reuses the lines of a less relevant entry, so the formatting stays right).
+
+- **Experience / Projects / Education**: one card per entry. Put *all* achievements in, one per line; the AI chooses. *Background* is context that isn't resume text (team size, why, decisions); it's used for understanding, never copied.
+- **Skills**: one row per skill with category, level and years. Link each one to the roles/projects where you used it (*Used in*). The AI only claims skills the base resume or profile backs up. *Add N from Technologies fields* creates skills from what your entries already list.
+- **Notes**: stories, preferences, constraints. Used for tailoring, cover letters and recruiter replies.
+- **Fill from base resume (AI)** gives you a starting point from your current resume.
+
+Existing projects: run [`supabase/schema.sql`](supabase/schema.sql) again (safe to re-run) to add the `profile` column.
+
 ## How your styling is kept
 
 The DOCX is used as a template. Each non-empty paragraph becomes one line the AI sees:
@@ -67,7 +78,7 @@ You can edit the lines yourself in the left pane; the preview on the right updat
 
 ## Where data lives
 
-- **Your account (Supabase)**: settings, base resume, DOCX style templates and applications. Same data on every computer you sign in on. Each user sees only their own.
+- **Your account (Supabase)**: settings, base resume, career profile, DOCX style templates and applications. Same data on every computer you sign in on. Each user sees only their own.
 - **API keys** are encrypted in your browser (AES-256-GCM, key derived from your passphrase with PBKDF2-SHA256, 600k rounds) and only the encrypted blob is saved. Without the passphrase nobody can read them, including whoever runs the database. On a new device you enter the passphrase once; *Remember on this device* keeps the unlocked key in that browser (as a non-extractable key) until you sign out or press *Lock now*. Forgot the passphrase? *Reset keys* and paste them again.
 - **This browser only**: the last model you picked and the preview mode.
 - Changes save in the background; the sidebar shows *Saving… / All changes saved*. If you're offline it keeps retrying, and the browser warns you before closing with unsaved changes.
@@ -109,6 +120,7 @@ npm run dev     # http://localhost:5173, rebuilds on save (refresh the page)
 npm run build   # production build into dist/
 ```
 
+- `src/profile.js`: career profile shape, text for the AI, skills helpers
 - `src/prompts.js`: AI instructions (truthfulness, 2-page limit, line format)
 - `src/docxTemplate.js`: DOCX → lines and lines → DOCX (style preservation)
 - `src/preview.js`: DOCX preview, page estimate, print-to-PDF

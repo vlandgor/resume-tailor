@@ -4,7 +4,7 @@
 -- Every row belongs to one user (user_id). Row-level security makes sure a signed-in user
 -- can only ever read or write their own rows; signed-out visitors (anon) get nothing.
 
--- One row per user: settings (without API keys), base resume, and the encrypted key vault.
+-- One row per user: settings (without API keys), base resume, career profile, and the encrypted key vault.
 create table if not exists public.user_state (
   user_id    uuid primary key default auth.uid() references auth.users (id) on delete cascade,
   settings   jsonb not null default '{}'::jsonb,
@@ -12,6 +12,8 @@ create table if not exists public.user_state (
   key_vault  jsonb,          -- { v, salt, iv, ct }: encrypted in the browser, the server can't read it
   updated_at timestamptz not null default now()
 );
+-- Career profile: all experience, projects, skills, education and notes (see src/profile.js).
+alter table public.user_state add column if not exists profile jsonb not null default '{}'::jsonb;
 
 -- One row per job application. The whole application object lives in `data`.
 create table if not exists public.applications (

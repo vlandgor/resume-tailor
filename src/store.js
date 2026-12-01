@@ -13,10 +13,11 @@
 // API keys are never stored in plain text: they're encrypted in the browser (vault.js) and only
 // the ciphertext is saved. Until you unlock with your passphrase, settings.keys is empty.
 import { sb } from './supabase.js';
+import { normalizeProfile } from './profile.js';
 import { createVaultKey, unlockVault, openWithKey, seal, rememberKey, recallKey, forgetKey } from './vault.js';
 
 const mem = {
-  uid: null, settings: {}, resume: {}, apps: {}, templates: new Map(),
+  uid: null, settings: {}, resume: {}, profile: {}, apps: {}, templates: new Map(),
   vault: null,      // encrypted blob as stored in the database (or null = no vault yet)
   vaultKey: null,   // AES key while unlocked
   keys: {},         // decrypted API keys while unlocked
@@ -93,13 +94,14 @@ export const store = {
   async init(uid) {
     mem.uid = uid;
     const [st, apps, tpls] = await Promise.all([
-      sb.from('user_state').select('settings, resume, key_vault').maybeSingle(),
+      sb.from('user_state').select('settings, resume, profile, key_vault').maybeSingle(),
       sb.from('applications').select('data'),
       sb.from('templates').select('id, b64'),
     ]);
     for (const r of [st, apps, tpls]) must(r);
     mem.settings = st.data?.settings || {};
     mem.resume = st.data?.resume || {};
+    mem.profile = st.data?.profile || {};
     mem.vault = st.data?.key_vault || null;
     mem.apps = Object.fromEntries(apps.data.map(r => [r.data.id, r.data]));
     mem.templates = new Map(tpls.data.map(t => [t.id, t.b64]));
@@ -200,6 +202,13 @@ export const store = {
   },
   getTemplate(id) { return (id && mem.templates.get(id)) || null; },
 
+  // ---------- career profile (see profile.js) ----------
+  getProfile() { return normalizeProfile(mem.profile); },
+  saveProfile(p) {
+    mem.profile = { ...p, updatedAt: new Date().toISOString() };
+    saveState({ profile: mem.profile });
+  },
+
   // ---------- applications ----------
   listApps() {
     return Object.values(mem.apps).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -243,13 +252,14 @@ export const store = {
   exportAll() {
     return {
       app: 'resume-tailor', version: 2, exportedAt: new Date().toISOString(),
-      resume: this.getBaseResume(), apps: mem.apps, templates: Object.fromEntries(mem.templates),
+      resume: this.getBaseResume(), profile: mem.profile, apps: mem.apps, templates: Object.fromEntries(mem.templates),
     };
   },
   async importAll(data) {
     if (data?.app !== 'resume-tailor') throw new Error('Not a Resume Tailor backup file');
     for (const b64 of Object.values(data.templates || {})) await this.saveTemplate(b64); // ids are content hashes
     if (data.resume?.text) this.saveBaseResume(data.resume);
+    if (data.profile && Object.keys(data.profile).length) this.saveProfile(data.profile);
     if (data.settings) {
       const { keys, ...rest } = data.settings; // never import keys in plain text
       mem.settings = { ...rest, ...mem.settings };
@@ -280,7 +290,7 @@ export const store = {
     const keys = Object.fromEntries(Object.entries(settings?.keys || {}).filter(([, v]) => v));
     return { hasData, nApps, keys, backup: { app: 'resume-tailor', resume, apps, templates, settings } };
   },
-  isAccountEmpty() { return !mem.resume?.text && !Object.keys(mem.apps).length; },
+  isAccountEmpty() { return !mem.resume?.text && !Object.keys(mem.profile || {}).length && !Object.keys(mem.apps).length; },
   clearLegacyData() {
     // Keep rt.settings until its plain-text keys have been moved into the vault (see clearLegacyKeys).
     const drop = [];

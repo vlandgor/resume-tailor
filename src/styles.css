@@ -310,3 +310,28 @@ button.google { width: 100%; justify-content: center; gap: 10px; padding: 9px 14
     bottom: calc(12px + env(safe-area-inset-bottom)); max-width: none;
   }
 }
+
+/* ---------- career profile ---------- */
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+.entries, .skills { display: flex; flex-direction: column; gap: 8px; }
+.entry { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.entry > summary { cursor: pointer; padding: 10px 14px; display: flex; gap: 12px; align-items: baseline; }
+.entry > summary:hover { background: #f7f8fa; }
+.entry-title { font-weight: 600; flex: 1; min-width: 0; }
+.entry-dates { font-size: 12px; white-space: nowrap; }
+.entry-body { border-top: 1px solid var(--line); padding: 0 14px 12px; }
+.entry-body label { margin-top: 12px; }
+.entry-actions { margin-top: 12px; }
+.skill { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
+.skill-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) 130px 80px auto; gap: 8px; align-items: center; }
+.skill .icon-btn { margin-left: 0; }
+.used { margin-top: 6px; font-size: 13px; }
+.used summary { cursor: pointer; color: var(--muted); }
+.used-label:not(.muted) { color: var(--text); }
+.used-list { display: flex; flex-direction: column; gap: 4px; padding: 8px 0 2px 4px; }
+@media (max-width: 820px) {
+  .grid3 { grid-template-columns: 1fr; }
+  .tabs { overflow-x: auto; white-space: nowrap; }
+  .skill-fields { grid-template-columns: 1fr 1fr; }
+  .skill-fields input[data-f="name"] { grid-column: 1 / -1; }
+}
