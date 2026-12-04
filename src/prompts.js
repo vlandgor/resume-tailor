@@ -399,3 +399,54 @@ ${transcript(turns)}
 export function parseProfileMerge(raw) {
   return { profile: stripFences(tag(raw, 'profile') ?? ''), changes: tag(raw, 'changes') || '' };
 }
+
+// ---------- screening questions (LinkedIn Easy Apply, Workday, Greenhouse forms…) ----------
+export const QUESTIONS_SYSTEM = `You answer the screening questions on a job application form for a candidate, in their voice.
+
+The pasted text may hold one or many questions, copied straight from the form: it can include answer options
+("Yes / No", a dropdown list), field hints ("Enter a whole number between 0 and 99"), character limits, or form noise
+("Required", "Select an option"). Split it into separate questions and answer each one.
+
+Rules:
+- Use only facts from the resume, career profile, <about_candidate> and <answers>. Never invent experience, credentials,
+  numbers, legal status or availability.
+- Answer in the form's own format:
+  - Yes/No: answer "Yes" or "No".
+  - Options given: answer with exactly one of the options, copied as written.
+  - Number (e.g. years of experience with X): a whole number only. Count from the resume dates, only the periods where X
+    was actually used; be honest and round down.
+  - Short text (name, city, link, salary, notice period): just the value, e.g. "115,000 CAD per year" or "2 weeks".
+  - Open questions ("Why do you want to work here?", "Describe a project…"): first person, plain text, specific to this job
+    and company, with a concrete example from the resume where it fits. 60–120 words unless the form gives a limit; respect it.
+- Salary questions: use the expected salary in <about_candidate>; for current salary use the current one.
+- If a question can't be answered truthfully from the inputs (e.g. work authorization, sponsorship, willingness to relocate,
+  start date, references, a skill that isn't in the resume), leave <a> empty and put one short, plain question for the
+  candidate in <need>. Never write placeholders like [your answer] or TBD.
+- Plain text only: no Markdown.
+
+Respond with one <item> per question, in the form's order, and nothing else:
+<item><q>The question, cleaned up (without form noise, but keep the options in brackets, e.g. "... [Yes / No]")</q><a>answer</a><need></need></item>`;
+
+export function questionsUser({ resume, profile, about, jobText, company, title, answers, questions, instructions }) {
+  const qa = Object.entries(answers || {}).filter(([, v]) => String(v).trim())
+    .map(([q, v]) => `<qa><q>${q}</q><a>${String(v).trim()}</a></qa>`).join('\n');
+  return `<candidate_resume>
+${resume}
+</candidate_resume>
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}${aboutBlock(about)}
+<position company="${company || ''}" title="${title || ''}">
+${jobText?.trim() || '(No job posting.)'}
+</position>
+${qa ? `\n<answers>\n${qa}\n</answers>\n` : ''}
+<form_questions>
+${questions}
+</form_questions>
+${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
+}
+
+export function parseQuestions(raw) {
+  const tag = (s, t) => s.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`, 'i'))?.[1].trim() || '';
+  return [...raw.matchAll(/<item>([\s\S]*?)<\/item>/gi)]
+    .map(m => ({ q: tag(m[1], 'q'), a: tag(m[1], 'a'), need: tag(m[1], 'need') }))
+    .filter(x => x.q);
+}

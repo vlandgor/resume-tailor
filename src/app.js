@@ -172,6 +172,29 @@ async function writeEmail(id, { provider, model, instructions = '' }) {
   return store.patchApp(id, { emailSubject: out.subject, emailBody: out.body, emailQuestions: [], emailModel: `${provider}/${model}` });
 }
 
+// Screening questions from an application form. Returns the new items (added after the existing ones).
+async function answerQuestions(id, { provider, model, questions, instructions = '' }) {
+  const a = store.getApp(id);
+  const resume = resumeAsText(a) || store.getBaseResume().text;
+  if (!resume.trim()) throw new Error('Add your base resume first.');
+  // A salary question needs an expected salary for this job: suggest one first if you've set your current salary.
+  if (/salar|compensation|\bpay\b|\bctc\b|rate/i.test(questions) && !a.salary?.yearly && store.getAboutMe().baseYearly) {
+    try { await suggestSalary(id, { provider, model }); } catch { /* answered without it */ }
+  }
+  const cur = store.getApp(id);
+  const raw = await complete({
+    provider, model, settings: store.getSettings(),
+    system: prompts.QUESTIONS_SYSTEM,
+    user: prompts.questionsUser({
+      resume, profile: store.getCareerProfile(), about: aboutFor(cur), jobText: cur.jobText, company: cur.company, title: cur.title,
+      answers: store.getEmailFacts(), questions, instructions,
+    }),
+  });
+  const items = prompts.parseQuestions(raw).map(x => ({ id: crypto.randomUUID(), ...x }));
+  if (!items.length) throw new Error('The model didn\'t return any answers. Try again or pick another model.');
+  return items;
+}
+
 // ---------- sidebar ----------
 function renderList() {
   const q = $('#search').value.toLowerCase();
@@ -358,7 +381,8 @@ function viewApp(id, tab = 'resume') {
   const a = store.getApp(id);
   if (!a) { location.hash = '#/new'; return; }
   const nMsg = (a.messages || []).length;
-  const TABS = { resume: 'Resume', cover: 'Cover letter', email: 'Email', messages: `Messages${nMsg ? ` <span class="count">${nMsg}</span>` : ''}`, job: 'Job posting' };
+  const nQ = (a.screening || []).length;
+  const TABS = { resume: 'Resume', cover: 'Cover letter', email: 'Email', questions: `Questions${nQ ? ` <span class="count">${nQ}</span>` : ''}`, messages: `Messages${nMsg ? ` <span class="count">${nMsg}</span>` : ''}`, job: 'Job posting' };
   main.innerHTML = `
     <header class="app-head">
       <div class="fields">
@@ -389,6 +413,7 @@ function viewApp(id, tab = 'resume') {
   if (tab === 'messages') return renderMessagesTab(a, patch);
   if (tab === 'cover') return renderCoverTab(a, patch);
   if (tab === 'email') return renderEmailTab(a, patch);
+  if (tab === 'questions') return renderQuestionsTab(a, patch);
   return renderResumeTab(a, patch);
 }
 
@@ -635,7 +660,7 @@ function renderEmailTab(a, patch) {
       <span class="muted" style="font-size:12px">${a.emailModel ? `Written with ${esc(a.emailModel)}. ` : ''}</span>
       <span id="saveStatus" class="muted"></span>
     </div>
-    ${Object.keys(facts).length ? `<details style="margin-top:18px"><summary class="muted">Saved answers used in every email (${Object.keys(facts).length})</summary>
+    ${Object.keys(facts).length ? `<details style="margin-top:18px"><summary class="muted">Saved answers used in every email and screening question (${Object.keys(facts).length})</summary>
       ${Object.entries(facts).map(([q, v]) => `<div class="row" style="gap:8px;margin:6px 0"><span style="flex:1"><b>${esc(q)}</b> ${esc(v)}</span>
         <button class="icon-btn" data-forget="${esc(q)}" title="Forget this answer" aria-label="Forget this answer">✕</button></div>`).join('')}
     </details>` : ''}
@@ -680,6 +705,100 @@ function renderEmailTab(a, patch) {
     write(e.currentTarget);
   };
   document.querySelectorAll('[data-forget]').forEach(b => (b.onclick = () => {
+    const next = store.getEmailFacts();
+    delete next[b.dataset.forget];
+    store.saveEmailFacts(next);
+    route();
+  }));
+}
+
+// ---------- screening questions: paste the form's questions, get answers to copy back ----------
+function renderQuestionsTab(a, patch) {
+  const items = a.screening || [];
+  const facts = store.getEmailFacts();
+  const rows = t => Math.min(12, Math.max(1, Math.ceil(String(t).length / 90) + (String(t).match(/\n/g) || []).length));
+  $('#tabBody').innerHTML = `<div class="msgs">
+    <p class="muted" style="margin:0">For application forms with extra questions (LinkedIn Easy Apply, Workday, Greenhouse…).
+      Answers use your tailored resume (or base resume), career profile, About me, the expected salary for this job and your saved answers.</p>
+    ${items.length ? `<div class="qa-list">${items.map((x, i) => `
+      <div class="qa ${x.need && !x.a ? 'qa-need' : ''}" data-id="${x.id}">
+        <div class="qa-q"><span class="qa-n">${i + 1}</span><b>${esc(x.q)}</b>
+          <button class="icon-btn" data-del="${x.id}" title="Delete question" aria-label="Delete question">✕</button></div>
+        ${x.need && !x.a ? `<p class="qa-ask">Needs your answer: ${esc(x.need)}</p>` : ''}
+        <textarea data-a="${x.id}" rows="${rows(x.a)}" placeholder="${x.need ? 'Type your answer' : 'Answer'}">${esc(x.a)}</textarea>
+        <div class="row qa-actions">
+          <button data-copy="${x.id}">Copy</button>
+          <button data-redo="${x.id}">Answer again</button>
+          <button data-keep="${x.id}" title="Use this answer for the same question in future applications and emails">${facts[x.q] === x.a && x.a ? 'Remembered ✓' : 'Remember'}</button>
+        </div>
+      </div>`).join('')}</div>
+      <div class="row" style="justify-content:flex-end"><span id="saveStatus" class="muted"></span><button id="q-clear" class="link danger">Clear all</button></div>`
+    : ''}
+    <div class="gen-panel">
+      <h3>${items.length ? 'Add more questions' : 'Paste the questions'}</h3>
+      <textarea id="q-in" rows="7" placeholder="Copy the questions from the form and paste them here, one or many at once. Options like Yes / No can stay in, they help.
+e.g.
+How many years of work experience do you have with Unity?
+Are you legally authorized to work in Canada? Yes / No
+Why do you want to join our team?"></textarea>
+      <div class="toolbar" style="margin:10px 0 0">
+        ${pickerHTML('g')}
+        <input id="q-instr" class="instr" placeholder="Instructions (optional), e.g. keep open answers under 300 characters">
+        <button id="q-go" class="primary">Answer questions</button>
+      </div>
+    </div>
+    ${Object.keys(facts).length ? `<details><summary class="muted">Saved answers used everywhere (${Object.keys(facts).length})</summary>
+      ${Object.entries(facts).map(([q, v]) => `<div class="row" style="gap:8px;margin:6px 0"><span style="flex:1"><b>${esc(q)}</b> ${esc(v)}</span>
+        <button class="icon-btn" data-forget="${esc(q)}" title="Forget this answer" aria-label="Forget this answer">✕</button></div>`).join('')}
+    </details>` : ''}
+  </div>`;
+  const getModel = initPicker('g');
+  const list = () => store.getApp(a.id).screening || [];
+  const save = next => patch({ screening: next });
+
+  $('#q-go').onclick = e => {
+    const text = $('#q-in').value.trim();
+    if (!text) return toast('Paste the questions first', true);
+    runAction(e.currentTarget, getModel, 'Answering…', async m => {
+      const added = await answerQuestions(a.id, { ...m, questions: text, instructions: $('#q-instr').value.trim() });
+      save([...list(), ...added]);
+    });
+  };
+  main.querySelectorAll('[data-a]').forEach(ta => {
+    let t;
+    ta.oninput = () => {
+      setSaveStatus('Editing…');
+      clearTimeout(t);
+      t = setTimeout(() => {
+        save(list().map(x => (x.id === ta.dataset.a ? { ...x, a: ta.value } : x)));
+        setSaveStatus('Saved');
+      }, 400);
+    };
+  });
+  const item = id => list().find(x => x.id === id);
+  const valueOf = id => main.querySelector(`[data-a="${id}"]`).value;
+  main.querySelectorAll('[data-copy]').forEach(b => (b.onclick = async () => {
+    const v = valueOf(b.dataset.copy);
+    if (!v.trim()) return toast('Nothing to copy yet', true);
+    try { await navigator.clipboard.writeText(v); toast('Copied'); } catch { toast('Copy failed: select the text and copy it manually', true); }
+  }));
+  main.querySelectorAll('[data-redo]').forEach(b => (b.onclick = () => {
+    const x = item(b.dataset.redo);
+    runAction(b, getModel, 'Answering…', async m => {
+      const [fresh] = await answerQuestions(a.id, { ...m, questions: x.q, instructions: $('#q-instr').value.trim() });
+      save(list().map(y => (y.id === x.id ? { ...y, a: fresh.a, need: fresh.need } : y)));
+    });
+  }));
+  main.querySelectorAll('[data-keep]').forEach(b => (b.onclick = () => {
+    const x = item(b.dataset.keep), v = valueOf(x.id).trim();
+    if (!v) return toast('Write the answer first', true);
+    store.saveEmailFacts({ ...store.getEmailFacts(), [x.q]: v });
+    toast('Remembered for future applications');
+    route();
+  }));
+  main.querySelectorAll('.qa [data-del]').forEach(b => (b.onclick = () => { save(list().filter(x => x.id !== b.dataset.del)); route(); }));
+  if ($('#q-clear')) $('#q-clear').onclick = () => { if (confirm('Delete all questions and answers for this job?')) { save([]); route(); } };
+  main.querySelectorAll('[data-forget]').forEach(b => (b.onclick = () => {
     const next = store.getEmailFacts();
     delete next[b.dataset.forget];
     store.saveEmailFacts(next);
