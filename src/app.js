@@ -54,7 +54,7 @@ async function tailor(id, { provider, model, instructions = '' }, onStep = () =>
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: docx ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
-    user: prompts.tailorUser({ baseResume: docx ? base.lines : base.text, jobText: a.jobText, instructions, basePages: base.pages }),
+    user: prompts.tailorUser({ baseResume: docx ? base.lines : base.text, profile: store.getCareerProfile(), jobText: a.jobText, instructions, basePages: base.pages }),
   });
 
   let fields;
@@ -112,7 +112,7 @@ async function writeCover(id, { provider, model, instructions = '' }) {
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: prompts.COVER_SYSTEM,
-    user: prompts.coverUser({ resume, jobText: a.jobText, company: a.company, title: a.title, instructions }),
+    user: prompts.coverUser({ resume, profile: store.getCareerProfile(), jobText: a.jobText, company: a.company, title: a.title, instructions }),
   });
   return store.patchApp(id, { coverMd: prompts.parseCover(raw), coverModel: `${provider}/${model}` });
 }
@@ -509,6 +509,7 @@ async function draftReply(id, { provider, model, instructions = '' }) {
     system: prompts.REPLY_SYSTEM,
     user: prompts.replyUser({
       resume: resumeAsText(a) || store.getBaseResume().text,
+      profile: store.getCareerProfile(),
       jobText: a.jobText, company: a.company, title: a.title, notes: a.notes, thread, instructions,
     }),
   });
@@ -625,6 +626,30 @@ function renderJobTab(a, patch) {
       t = setTimeout(() => { patch({ [key]: el.value }); setSaveStatus('Saved'); }, 400);
     };
   }
+}
+
+function viewProfile() {
+  const text = store.getCareerProfile();
+  const words = t => (t.trim() ? t.trim().split(/\s+/).length : 0);
+  main.innerHTML = `<div style="max-width:900px">
+    <h1>Career profile</h1>
+    <p class="muted">Everything you've done, in as much detail as you like: every role, project, number and skill, including things
+      that don't fit on 2 pages. Tailoring, cover letters and recruiter replies read this alongside your base resume and may only use
+      facts from these two. Markdown works well. Notes like "don't mention X" are followed too.</p>
+    <textarea id="p-text" class="big" spellcheck="true" placeholder="## Experience\n### Title · Company · Dates\n- What you built, with numbers…">${esc(text)}</textarea>
+    <div class="row" style="margin-top:8px"><span id="saveStatus" class="muted"></span><span style="flex:1"></span>
+      <span class="muted" id="p-count" style="font-size:12px">${words(text)} words</span></div>
+  </div>`;
+  const ta = $('#p-text');
+  let t = null;
+  const save = () => { clearTimeout(t); t = null; store.saveCareerProfile(ta.value); setSaveStatus('Saved'); };
+  ta.oninput = () => {
+    setSaveStatus('Editing…');
+    $('#p-count').textContent = `${words(ta.value)} words`;
+    clearTimeout(t);
+    t = setTimeout(save, 700);
+  };
+  ta.onblur = () => { if (t) save(); };
 }
 
 function viewResume() {
@@ -1178,6 +1203,7 @@ function route() {
   renderList();
   if (view === 'app' && id) viewApp(id, tab);
   else if (view === 'resume') viewResume();
+  else if (view === 'profile') viewProfile();
   else if (view === 'settings') viewSettings();
   else if (view === 'jobs') viewJobs();
   else if (view === 'watchlist') viewWatchlist();

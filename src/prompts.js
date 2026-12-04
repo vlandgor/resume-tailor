@@ -1,7 +1,8 @@
 // Prompts live here so they're easy to tweak.
 
 const TRUTH_RULES = `Hard rules — truthfulness:
-- NEVER invent employers, job titles, dates, degrees, certifications, metrics, technologies or skills that are not supported by the base resume.
+- NEVER invent employers, job titles, dates, degrees, certifications, metrics, technologies or skills that are not supported by the base resume or the career profile.
+- The career profile (if given) is the candidate's full history, with far more than fits on 2 pages. Use it to pick the achievements, numbers and technologies that best match this posting, and follow any notes in it about what not to mention.
 - You MAY reword, condense, merge or drop items; rewrite the summary for this role; reorder skills; and mirror the posting's terminology where the candidate's experience genuinely matches it (helps with ATS keyword matching).
 - If the posting asks for something the candidate doesn't have, do not add it — mention it in <changes> as a gap instead.`;
 
@@ -57,6 +58,7 @@ How to edit:
 - Delete a line: leave it out.
 - Add a line: repeat the §id of a line with the same role (e.g. a sibling bullet in the same job) directly after it. It will get that line's formatting.
 - Lines stay in their original order; you cannot move content to another section.
+- To use an achievement from the career profile, rewrite a less relevant bullet of the SAME role with it, or add a line that repeats a bullet §id of that role. Only roles and projects already in the base resume can appear.
 - Inside text, keep the markers: **bold**, *italic*, ⇥ (tab, often used to right-align dates), ↵ (line break). Keep the same structure as the original line, e.g. "Title ⇥ Dates" stays "Title ⇥ Dates".
 - Lines marked [link] contain hyperlinks. Copy them exactly, unchanged.
 - Do not change the name, contact details or section headings.
@@ -80,7 +82,7 @@ ${CHANGES_TAG}`;
 export const COVER_SYSTEM = `You write concise, specific cover letters for a candidate applying to a job.
 
 Rules:
-- Use only facts from the candidate's resume. Never invent experience, metrics or credentials.
+- Use only facts from the candidate's resume and career profile. Never invent experience, metrics or credentials.
 - 250–380 words, 3–4 short paragraphs. Confident, warm, direct. No clichés ("I am writing to express my interest…", "team player", "passionate").
 - Open with why this role/company specifically, connect 2–3 of the candidate's most relevant achievements to the posting's key needs, close with a short call to action.
 - Address the hiring manager by name if the posting gives one, otherwise "Dear Hiring Manager,".
@@ -89,11 +91,11 @@ Rules:
 Respond with the letter inside <letter>...</letter> and nothing else.`;
 
 // ---------- user messages ----------
-export function tailorUser({ baseResume, jobText, instructions, basePages }) {
+export function tailorUser({ baseResume, profile, jobText, instructions, basePages }) {
   return `<base_resume${basePages ? ` pages="${basePages}"` : ''}>
 ${baseResume}
 </base_resume>
-
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
 <job_posting>
 ${jobText}
 </job_posting>
@@ -119,11 +121,11 @@ In <changes>, list what you removed.
 </extra_instructions>`;
 }
 
-export function coverUser({ resume, jobText, company, title, instructions }) {
+export function coverUser({ resume, profile, jobText, company, title, instructions }) {
   return `<resume>
 ${resume}
 </resume>
-
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
 <job_posting company="${company || ''}" title="${title || ''}">
 ${jobText}
 </job_posting>
@@ -167,7 +169,7 @@ The candidate copies your draft, edits it if needed and sends it themselves.
 Rules:
 - Write as the candidate, in the first person, signed with the candidate's first name.
 - Professional, warm and concise: usually 60–180 words. Match the recruiter's tone and language.
-- Answer every question the recruiter asked, using only facts from the candidate's resume, notes and instructions.
+- Answer every question the recruiter asked, using only facts from the candidate's resume, career profile, notes and instructions.
 - NEVER invent facts: availability, dates, salary numbers, notice period, visa status, references or anything else not given.
   When the reply needs one of these and it isn't provided, put a clear placeholder in square brackets, e.g. [your availability], [salary expectation].
 - Do not over-sell or repeat the whole resume; mention at most one or two relevant points if useful.
@@ -182,13 +184,13 @@ Respond with exactly:
 Optional: 0–3 short bullets for the candidate (placeholders to fill, anything suspicious in the message). Empty if nothing.
 </notes>`;
 
-export function replyUser({ resume, jobText, company, title, notes, thread, instructions }) {
+export function replyUser({ resume, profile, jobText, company, title, notes, thread, instructions }) {
   const msgs = thread.map(m =>
     `<message from="${m.dir === 'in' ? 'recruiter' : 'candidate'}" date="${m.date.slice(0, 10)}">\n${m.text}\n</message>`).join('\n\n');
   return `<candidate_resume>
 ${resume}
 </candidate_resume>
-
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
 <job_posting company="${company || ''}" title="${title || ''}">
 ${jobText}
 </job_posting>

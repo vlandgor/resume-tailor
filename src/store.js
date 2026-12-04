@@ -179,6 +179,15 @@ export const store = {
     }, 0);
   },
 
+  // ---------- career profile ----------
+  // Free-form Markdown with everything the candidate has done (much more than fits on 2 pages).
+  // Kept inside settings so it needs no extra column and is included in backups.
+  getCareerProfile() { return mem.settings.careerProfile || ''; },
+  saveCareerProfile(text) {
+    mem.settings = { ...mem.settings, careerProfile: text, careerProfileUpdatedAt: new Date().toISOString() };
+    saveState({ settings: mem.settings });
+  },
+
   // ---------- base resume & templates ----------
   getBaseResume() {
     return { mode: 'text', text: '', lines: '', templateId: '', fileName: '', page: null, fonts: [], pages: null, updatedAt: null, ...mem.resume };
