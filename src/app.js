@@ -5,7 +5,7 @@ import { sb, configured } from './supabase.js';
 import { listModels, complete, providerList } from './providers.js';
 import * as prompts from './prompts.js';
 import { extractResumeText, downloadDocx, mdDocxBlob, printPdf, downloadBlob, fileBase } from './files.js';
-import { PERIODS, toYearly, formatMoney, inputValue } from './salary.js';
+import { PERIODS, toYearly, fromYearly, formatMoney } from './salary.js';
 import { googlePdfConfigured, preloadGoogle, getToken, docxToPdf } from './gdrive.js';
 import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } from './docxTemplate.js';
 import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
@@ -849,35 +849,85 @@ function salaryCardHTML(a) {
   const me = store.getAboutMe();
   const period = a.salaryPeriod || me.salaryPeriod || 'yearly';
   const sal = a.salary || {};
-  return `<div class="gen-panel" style="margin-bottom:18px">
-    <h3 style="margin-top:0">Expected salary for this job</h3>
-    ${me.baseYearly ? '' : '<p class="banner" style="margin-top:0">Set your current salary in <a href="#/profile">Career profile → About me</a> first, so suggestions start from it.</p>'}
-    <div class="row" style="gap:8px;flex-wrap:wrap">
-      <input id="s-amount" type="number" min="0" step="any" style="max-width:160px" value="${inputValue(sal.yearly, period)}" placeholder="Amount">
-      <input id="s-cur" style="max-width:80px" value="${esc(sal.currency || me.currency || 'CAD')}" placeholder="CAD">
-      <select id="s-period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === period ? 'selected' : ''}>${v}</option>`).join('')}</select>
-    </div>
-    ${sal.yearly ? `<p class="muted" style="font-size:12px;margin:6px 0 0">= ${Object.keys(PERIODS).filter(k => k !== period).map(k => esc(formatMoney(sal.yearly, sal.currency, k))).join(' · ')}${me.baseYearly ? ` · your current: ${esc(formatMoney(me.baseYearly, me.currency, period))}` : ''}</p>` : ''}
-    ${sal.reason ? `<p class="muted" style="font-size:12px;margin:6px 0 0">${sal.edited ? 'Edited by you. AI note: ' : ''}${esc(sal.reason)}</p>` : ''}
-    <div class="toolbar" style="margin-top:10px">${pickerHTML('g')}<button id="s-go">${sal.yearly ? 'Re-suggest' : 'Suggest from posting'}</button></div>
-    <p class="muted" style="font-size:12px;margin:4px 0 0">Based on the posting's range (if any), the role and your current salary. Used in emails and recruiter replies, in the period you pick here.</p>
+  return `<div class="gen-panel salary-card">
+    <div class="salary-head"><h3>Expected salary for this job</h3>
+      ${sal.yearly ? `<span class="tag">${sal.edited ? 'Set by you' : 'AI suggestion'}</span>` : ''}</div>
+    ${me.baseYearly ? '' : '<p class="banner" style="margin-top:0">Add your current salary in <a href="#/profile">Career profile → About me</a> first, so suggestions start from it.</p>'}
+    ${moneyFieldHTML('sal', { yearly: sal.yearly, currency: sal.currency || me.currency || 'CAD', period })}
+    ${sal.reason ? `<p class="salary-reason">${esc(sal.reason)}</p>` : ''}
+    <div class="toolbar" style="margin:12px 0 0">${pickerHTML('g')}<button id="s-go">${sal.yearly ? 'Suggest again' : 'Suggest from posting'}</button></div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Suggested from the posting's range (if any), the role and your current salary. Emails and replies use it in the period selected here.</p>
   </div>`;
 }
 
 function initSalaryCard(a, patch) {
   const getModel = initPicker('g');
-  const period = () => $('#s-period').value;
-  let t;
-  const saveAmount = () => {
-    const amount = parseFloat($('#s-amount').value);
-    const cur = store.getApp(a.id).salary || {};
-    patch({ salary: amount > 0 ? { ...cur, yearly: Math.round(toYearly(amount, period()) * 100) / 100, currency: $('#s-cur').value.trim().toUpperCase(), edited: true } : null });
-    setSaveStatus('Saved');
-  };
-  $('#s-amount').oninput = () => { clearTimeout(t); t = setTimeout(saveAmount, 500); };
-  $('#s-cur').oninput = () => { clearTimeout(t); t = setTimeout(saveAmount, 500); };
-  $('#s-period').onchange = () => { patch({ salaryPeriod: period() }); route(); };
+  const me = store.getAboutMe();
+  const sal = a.salary || {};
+  initMoneyField('sal', {
+    yearly: sal.yearly, currency: sal.currency || me.currency || 'CAD', period: a.salaryPeriod || me.salaryPeriod || 'yearly',
+    extraHint: st => (me.baseYearly ? `current ${esc(formatMoney(me.baseYearly, me.currency, st.period))}` : ''),
+    onChange: ({ yearly, currency }) => {
+      const cur = store.getApp(a.id).salary || {};
+      patch({ salary: yearly > 0 ? { ...cur, yearly, currency, edited: true } : null });
+      setSaveStatus('Saved');
+    },
+    onPeriod: period => patch({ salaryPeriod: period }),
+  });
   $('#s-go').onclick = e => runAction(e.currentTarget, getModel, 'Thinking…', m => suggestSalary(a.id, m));
+}
+
+// ---------- money field: currency + amount + Year/Month/Hour switch, with live conversions ----------
+const CURRENCIES = ['CAD', 'USD', 'EUR', 'GBP', 'INR', 'UAH', 'PLN', 'AUD'];
+const PERIOD_SHORT = { yearly: 'Year', monthly: 'Month', hourly: 'Hour' };
+const UNIT = { yearly: '/yr', monthly: '/mo', hourly: '/hr' };
+const fmtNum = (v, period) => (v ? v.toLocaleString('en-US', { maximumFractionDigits: period === 'hourly' ? 2 : 0 }) : '');
+const parseNum = v => parseFloat(String(v).replace(/[^0-9.]/g, '')) || 0;
+
+function moneyFieldHTML(id, { yearly = 0, currency = 'CAD', period = 'yearly' }) {
+  const curs = CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES];
+  return `<div class="money" id="${id}">
+    <div class="money-input">
+      <select class="money-cur" aria-label="Currency">${curs.map(c => `<option ${c === currency ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <input class="money-amt" type="text" inputmode="decimal" autocomplete="off" aria-label="Amount" placeholder="0"
+        value="${fmtNum(fromYearly(yearly, period), period)}">
+      <span class="money-unit">${UNIT[period]}</span>
+    </div>
+    <div class="seg money-period" role="group" aria-label="Pay period">${Object.keys(PERIODS).map(k =>
+      `<button type="button" data-p="${k}" class="${k === period ? 'on' : ''}">${PERIOD_SHORT[k]}</button>`).join('')}</div>
+  </div>
+  <p class="money-hint" id="${id}-hint"></p>`;
+}
+
+// onChange({ yearly, currency }) after typing; onPeriod(period) when the switch changes (amount stays the same money).
+function initMoneyField(id, { yearly = 0, currency = 'CAD', period = 'yearly', extraHint = () => '', onChange, onPeriod }) {
+  const root = $(`#${id}`), amt = root.querySelector('.money-amt'), cur = root.querySelector('.money-cur'), hint = $(`#${id}-hint`);
+  let state = { yearly, currency, period };
+  const showHint = () => {
+    const others = Object.keys(PERIODS).filter(k => k !== state.period).map(k => formatMoney(state.yearly, state.currency, k));
+    const extra = extraHint(state);
+    hint.innerHTML = state.yearly ? `≈ ${others.map(esc).join(' · ')}${extra ? ` <span class="sep">|</span> ${extra}` : ''}` : (extra || '');
+  };
+  let t;
+  const commit = () => { clearTimeout(t); t = null; onChange({ yearly: state.yearly, currency: state.currency }); };
+  amt.oninput = () => {
+    state.yearly = Math.round(toYearly(parseNum(amt.value), state.period) * 100) / 100;
+    showHint();
+    clearTimeout(t);
+    t = setTimeout(commit, 500);
+  };
+  amt.onblur = () => { if (t) commit(); amt.value = fmtNum(fromYearly(state.yearly, state.period), state.period); };
+  amt.onkeydown = e => { if (e.key === 'Enter') amt.blur(); };
+  cur.onchange = () => { state.currency = cur.value; showHint(); commit(); };
+  root.querySelectorAll('.money-period button').forEach(b => (b.onclick = () => {
+    state.period = b.dataset.p;
+    root.querySelectorAll('.money-period button').forEach(x => x.classList.toggle('on', x === b));
+    amt.value = fmtNum(fromYearly(state.yearly, state.period), state.period);
+    root.querySelector('.money-unit').textContent = UNIT[state.period];
+    showHint();
+    onPeriod(state.period);
+  }));
+  showHint();
 }
 
 function renderJobTab(a, patch) {
@@ -925,13 +975,8 @@ function viewProfile() {
       <label>Other links <span class="muted">(one per line)</span></label>
       <textarea id="a-other" rows="2" placeholder="https://…">${esc(me.otherLinks)}</textarea>
       <label>Current (base) salary</label>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <input id="a-salary" type="number" min="0" step="any" style="max-width:160px" value="${inputValue(me.baseYearly, me.salaryPeriod)}" placeholder="Amount">
-        <input id="a-cur" style="max-width:80px" value="${esc(me.currency)}" placeholder="CAD">
-        <select id="a-period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === me.salaryPeriod ? 'selected' : ''}>${v}</option>`).join('')}</select>
-        <span class="muted" style="font-size:12px">${me.baseYearly ? esc(Object.keys(PERIODS).filter(k => k !== me.salaryPeriod).map(k => formatMoney(me.baseYearly, me.currency, k)).join(' · ')) : ''}</span>
-      </div>
-      <p class="muted" style="font-size:12px">The period you pick here is the default for new applications; each job can switch it.</p>
+      ${moneyFieldHTML('base', { yearly: me.baseYearly, currency: me.currency, period: me.salaryPeriod })}
+      <p class="muted" style="font-size:12px;margin:4px 0 0">Your current pay ("current CTC"). The Year / Month / Hour choice is also the default for new applications.</p>
     </div>
     <h3>Career history</h3>
     <textarea id="p-text" class="big" spellcheck="true" placeholder="## Experience\n### Title · Company · Dates\n- What you built, with numbers…">${esc(text)}</textarea>
@@ -951,22 +996,21 @@ function viewProfile() {
 
   let ta2;
   const saveAbout = () => {
-    const period = $('#a-period').value;
-    const amount = parseFloat($('#a-salary').value);
     store.saveAboutMe({
       ...store.getAboutMe(),
       linkedin: $('#a-linkedin').value.trim(), github: $('#a-github').value.trim(), portfolio: $('#a-portfolio').value.trim(),
       otherLinks: $('#a-other').value, noticePeriod: $('#a-notice').value.trim(),
-      baseYearly: amount > 0 ? Math.round(toYearly(amount, period) * 100) / 100 : 0,
-      currency: $('#a-cur').value.trim().toUpperCase() || 'CAD', salaryPeriod: period,
     });
     setSaveStatus('Saved');
   };
-  for (const id of ['#a-linkedin', '#a-github', '#a-portfolio', '#a-notice', '#a-other', '#a-salary', '#a-cur']) {
+  for (const id of ['#a-linkedin', '#a-github', '#a-portfolio', '#a-notice', '#a-other']) {
     $(id).oninput = () => { setSaveStatus('Editing…'); clearTimeout(ta2); ta2 = setTimeout(saveAbout, 500); };
   }
-  // Switching the period only changes how the salary is shown, not the amount.
-  $('#a-period').onchange = () => { clearTimeout(ta2); store.saveAboutMe({ ...store.getAboutMe(), salaryPeriod: $('#a-period').value }); viewProfile(); };
+  initMoneyField('base', {
+    yearly: me.baseYearly, currency: me.currency, period: me.salaryPeriod,
+    onChange: ({ yearly, currency }) => { store.saveAboutMe({ ...store.getAboutMe(), baseYearly: yearly, currency }); setSaveStatus('Saved'); },
+    onPeriod: period => store.saveAboutMe({ ...store.getAboutMe(), salaryPeriod: period }),
+  });
 }
 
 function viewResume() {

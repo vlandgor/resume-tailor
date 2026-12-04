@@ -142,6 +142,23 @@ button:disabled { opacity: .6; cursor: progress; }
 #toast.show { opacity: 1; transform: none; }
 #toast.err { background: var(--danger); }
 
+/* ---------- money field (salary) ---------- */
+.money { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.money-input { display: flex; align-items: stretch; flex: 0 1 300px; min-width: 220px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; overflow: hidden; }
+.money-input:focus-within { outline: 2px solid #c7d3fa; border-color: var(--accent); }
+.money-input .money-cur { width: auto; border: 0; border-right: 1px solid var(--line); border-radius: 0; background: #f6f6f8; padding: 8px 6px 8px 10px; font-weight: 600; font-size: 13px; outline: none; }
+.money-input .money-amt { flex: 1; min-width: 0; border: 0; border-radius: 0; padding: 8px 10px; text-align: right; font-variant-numeric: tabular-nums; font-size: 15px; outline: none; }
+.money-unit { display: flex; align-items: center; padding: 0 10px 0 2px; color: var(--muted); font-size: 13px; }
+.money .seg { align-self: stretch; }
+.money .seg button { padding: 0 14px; font-size: 13px; }
+.money-hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); min-height: 1em; font-variant-numeric: tabular-nums; }
+.money-hint .sep { color: var(--line); margin: 0 4px; }
+.salary-card .salary-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.salary-card h3 { margin: 0; }
+.salary-card .tag { white-space: nowrap; }
+.salary-reason { margin: 8px 0 0; padding: 8px 10px; background: #f6f7fb; border-left: 3px solid var(--accent); border-radius: 4px; font-size: 13px; }
+.salary-card { margin-bottom: 18px; }
+
 /* ---------- progress panel (e.g. Save as PDF) ---------- */
 #progress {
   position: fixed; bottom: 20px; right: 20px; width: 340px; z-index: 50; padding: 12px 14px;
@@ -322,6 +339,9 @@ button.google { width: 100%; justify-content: center; gap: 10px; padding: 9px 14
   .docx-box .docx-wrapper > section.docx { margin-bottom: 8px; }
   .docx-box.paged .docx-wrapper > section.docx { margin-bottom: 30px; }
   .seg { align-self: stretch; }
+  .money-input { flex: 1 1 100%; }
+  .money .seg { flex: 1 1 100%; }
+  .money .seg button { padding: 10px 0; }
   .seg button { flex: 1; justify-content: center; padding: 8px 12px; }
 
   .msg { max-width: 100%; }
