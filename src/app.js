@@ -358,7 +358,7 @@ function viewApp(id, tab = 'resume') {
   const a = store.getApp(id);
   if (!a) { location.hash = '#/new'; return; }
   const nMsg = (a.messages || []).length;
-  const TABS = { resume: 'Resume', cover: 'Cover letter', email: 'Email', messages: `Messages${nMsg ? ` (${nMsg})` : ''}`, job: 'Job posting' };
+  const TABS = { resume: 'Resume', cover: 'Cover letter', email: 'Email', messages: `Messages${nMsg ? ` <span class="count">${nMsg}</span>` : ''}`, job: 'Job posting' };
   main.innerHTML = `
     <header class="app-head">
       <div class="fields">
@@ -366,7 +366,7 @@ function viewApp(id, tab = 'resume') {
         <input id="f-company" class="h-company" value="${esc(a.company)}" placeholder="Company">
       </div>
       <div class="head-actions">
-        <select id="f-status">${STATUSES.map(s => `<option ${s === a.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
+        <select id="f-status" class="status-pick st-${a.status}" aria-label="Status">${STATUSES.map(s => `<option value="${s}" ${s === a.status ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`).join('')}</select>
         <button id="delBtn" class="danger">Delete</button>
       </div>
     </header>
@@ -378,7 +378,7 @@ function viewApp(id, tab = 'resume') {
   const patchAndList = fields => { patch(fields); renderList(); };
   $('#f-title').onchange = e => patchAndList({ title: e.target.value });
   $('#f-company').onchange = e => patchAndList({ company: e.target.value });
-  $('#f-status').onchange = e => patchAndList({ status: e.target.value });
+  $('#f-status').onchange = e => { e.target.className = `status-pick st-${e.target.value}`; patchAndList({ status: e.target.value }); };
   $('#delBtn').onclick = () => {
     if (!confirm(`Delete "${a.title || 'this application'}"? This can't be undone.`)) return;
     store.deleteApp(id);
@@ -428,16 +428,17 @@ function renderResumeTab(a, patch) {
       ${pickerHTML('g')}
       <input id="g-instr" class="instr" placeholder="Instructions for re-tailoring (optional)">
       <button id="g-go">Re-tailor</button>
-      <span class="spacer"></span>
-      <span id="pagesSlot">${pagesBadge(a.pages)}</span>
-      <button id="g-fit" ${a.pages > PAGE_LIMIT ? '' : 'hidden'}>Fit to 2 pages</button>
-      <span id="saveStatus"></span>
-      <button id="dl-docx">Download .docx</button>
-      ${googlePdfConfigured ? '<button id="dl-print" title="Open the browser\'s print window">Print</button>' : ''}
-      <button id="dl-pdf" class="primary" title="${googlePdfConfigured ? 'Made by Google Docs from your DOCX' : 'Opens the print window: choose Save as PDF'}">Save as PDF</button>
+      <div class="toolbar-end">
+        <span id="saveStatus"></span>
+        <span id="pagesSlot">${pagesBadge(a.pages)}</span>
+        <button id="g-fit" ${a.pages > PAGE_LIMIT ? '' : 'hidden'}>Fit to 2 pages</button>
+        <button id="dl-docx">Download .docx</button>
+        ${googlePdfConfigured ? '<button id="dl-print" title="Open the browser\'s print window">Print</button>' : ''}
+        <button id="dl-pdf" class="primary" title="${googlePdfConfigured ? 'Made by Google Docs from your DOCX' : 'Opens the print window: choose Save as PDF'}">Save as PDF</button>
+      </div>
     </div>
     ${a.changes ? `<details class="changes"><summary>What was changed</summary>${safeMd(a.changes)}</details>` : ''}
-    <p class="muted" style="margin:0 0 10px;font-size:12px">${a.resumeModel ? `Generated with ${esc(a.resumeModel)} · ` : ''}${isDocx
+    <p class="meta-line">${a.resumeModel ? `Generated with ${esc(a.resumeModel)} · ` : ''}${isDocx
       ? 'Your own DOCX styling is kept. Edit text after "|" on the left; delete a line to remove it, or duplicate a line to add one with the same formatting. Edits save automatically.'
       : 'Edit the text and check the preview. Edits save automatically.'}</p>
     ${paneSeg()}
@@ -534,13 +535,14 @@ function renderCoverTab(a, patch) {
       ${pickerHTML('g')}
       <input id="g-instr" class="instr" placeholder="Instructions for rewriting (optional)">
       <button id="g-go">Rewrite</button>
-      <span class="spacer"></span>
-      <span id="saveStatus"></span>
-      <button id="dl-docx">Download .docx</button>
-      ${googlePdfConfigured ? '<button id="dl-print" title="Open the browser\'s print window">Print</button>' : ''}
-      <button id="dl-pdf" class="primary" title="${googlePdfConfigured ? 'Made by Google Docs from your DOCX' : 'Opens the print window: choose Save as PDF'}">Save as PDF</button>
+      <div class="toolbar-end">
+        <span id="saveStatus"></span>
+        <button id="dl-docx">Download .docx</button>
+        ${googlePdfConfigured ? '<button id="dl-print" title="Open the browser\'s print window">Print</button>' : ''}
+        <button id="dl-pdf" class="primary" title="${googlePdfConfigured ? 'Made by Google Docs from your DOCX' : 'Opens the print window: choose Save as PDF'}">Save as PDF</button>
+      </div>
     </div>
-    ${a.coverModel ? `<p class="muted" style="margin:0 0 10px;font-size:12px">Generated with ${esc(a.coverModel)} · edits save automatically.</p>` : ''}
+    ${a.coverModel ? `<p class="meta-line">Generated with ${esc(a.coverModel)} · edits save automatically.</p>` : ''}
     ${paneSeg()}
     <div class="editor">
       <textarea id="d-md" spellcheck="true"></textarea>
@@ -1601,7 +1603,7 @@ function scanSummary(r) {
 
 async function viewJobs() {
   const seq = ++routeSeq;
-  main.innerHTML = '<p class="muted">Loading jobs…</p>';
+  main.innerHTML = '<p class="loading"><span class="spinner"></span>Loading jobs…</p>';
   let companies, leads;
   try { [companies, leads] = await Promise.all([watch.listCompanies(), watch.listLeads()]); }
   catch (e) { if (seq === routeSeq) main.innerHTML = `<div class="narrow"><h1>Jobs</h1><p class="danger">${esc(e.message)}</p></div>`; return; }
@@ -1629,7 +1631,7 @@ async function viewJobs() {
     ${companies.length ? `
       <nav class="tabs">${Object.entries(LEAD_TABS).map(([k, v]) => {
         const n = k === 'all' ? '' : count(k);
-        return `<a href="#/jobs" data-tab="${k}" class="${k === jobsUi.tab ? 'active' : ''}">${v}${n ? ` (${n})` : ''}</a>`;
+        return `<a href="#/jobs" data-tab="${k}" class="${k === jobsUi.tab ? 'active' : ''}">${v}${n ? ` <span class="count">${n}</span>` : ''}</a>`;
       }).join('')}</nav>
       <div class="toolbar">
         <select id="j-company" style="width:auto"><option value="">All companies</option>${companies.map(c =>
@@ -1638,7 +1640,7 @@ async function viewJobs() {
           : '<span class="muted" style="font-size:12px">No filters yet: showing every posting. <a href="#/watchlist">Add filters</a></span>'}
       </div>
       <div class="leads">${visible.map(l => leadRow(l, byId[l.company_id])).join('')
-        || `<p class="muted">${jobsUi.tab === 'new' ? 'Nothing new. You\'re all caught up.' : 'Nothing here.'}</p>`}</div>`
+        || `<div class="empty-state">${jobsUi.tab === 'new' ? 'Nothing new. You\'re all caught up.' : 'Nothing here.'}</div>`}</div>`
     : `<div class="gen-panel"><h3 style="margin-top:0">Start your watchlist</h3>
         <p class="muted">Add the companies you'd love to work for. Their job boards are checked every day and new openings land here.</p>
         <a class="btn primary" href="#/watchlist">Add companies</a></div>`}
@@ -1722,7 +1724,7 @@ async function toggleLead(el, lead, company, forceOpen = false) {
 
 async function viewWatchlist() {
   const seq = ++routeSeq;
-  main.innerHTML = '<p class="muted">Loading watchlist…</p>';
+  main.innerHTML = '<p class="loading"><span class="spinner"></span>Loading watchlist…</p>';
   let companies;
   try { companies = await watch.listCompanies(); }
   catch (e) { if (seq === routeSeq) main.innerHTML = `<div class="narrow"><h1>Watchlist</h1><p class="danger">${esc(e.message)}</p></div>`; return; }
@@ -1756,7 +1758,7 @@ async function viewWatchlist() {
           <button data-scan="${c.id}">Check now</button>
           <button class="icon-btn" data-del="${c.id}" title="Remove" aria-label="Remove ${esc(c.name)}">✕</button>
         </div>
-      </div>`).join('')}</div>` : '<p class="muted">No companies yet.</p>'}
+      </div>`).join('')}</div>` : '<div class="empty-state">No companies yet. Add one above.</div>'}
 
     <h3 style="margin-top:28px">Filters</h3>
     <p class="muted">Comma-separated words, matched anywhere in the job title or location. Leave empty to see everything.</p>
@@ -1882,7 +1884,7 @@ document.body.append(authView);
 
 function showAuth(html) {
   document.body.classList.add('signed-out');
-  authView.innerHTML = `<div class="auth-card"><div class="auth-brand">Resume Tailor</div>${html}</div>`;
+  authView.innerHTML = `<div class="auth-card"><div class="auth-brand">${$('#sidebar .brand-mark').outerHTML}Resume Tailor</div>${html}</div>`;
 }
 
 // Where Supabase sends people back after Google sign-in, email confirmation or a password-reset link.
@@ -1983,14 +1985,14 @@ async function start(user) {
   document.body.classList.remove('signed-out');
   authView.innerHTML = '';
   state.user = user;
-  main.innerHTML = '<p class="muted">Loading your data…</p>';
+  main.innerHTML = '<p class="loading"><span class="spinner"></span>Loading your data…</p>';
   try { await store.init(user.id); }
   catch (e) {
     main.innerHTML = `<div class="narrow"><h1>Couldn't load your data</h1><p class="danger">${esc(e.message)}</p>
       <button onclick="location.reload()">Try again</button></div>`;
     return;
   }
-  $('#account').innerHTML = `<span title="${esc(user.email)}">${esc(user.email)}</span><button id="signOut" class="link">Sign out</button>`;
+  $('#account').innerHTML = `<b class="avatar" aria-hidden="true">${esc((user.email || '?')[0])}</b><span title="${esc(user.email)}">${esc(user.email)}</span><button id="signOut" class="link">Sign out</button>`;
   $('#signOut').onclick = async () => { await store.signOut(); location.reload(); };
   initSyncStatus();
   loadMeta();
