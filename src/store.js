@@ -188,6 +188,13 @@ export const store = {
     saveState({ settings: mem.settings });
   },
 
+  // Answers to questions application emails ask for (notice period, expected salary…), reused in later emails.
+  getEmailFacts() { return { ...(mem.settings.emailFacts || {}) }; },
+  saveEmailFacts(facts) {
+    mem.settings = { ...mem.settings, emailFacts: facts };
+    saveState({ settings: mem.settings });
+  },
+
   // ---------- base resume & templates ----------
   getBaseResume() {
     return { mode: 'text', text: '', lines: '', templateId: '', fileName: '', page: null, fonts: [], pages: null, updatedAt: null, ...mem.resume };
@@ -223,7 +230,7 @@ export const store = {
       mode: 'text', resumeMd: '', lines: '', templateId: '', page: null, fonts: [], pages: null,
       changes: '', resumeModel: '',
       coverMd: '', coverModel: '',
-      emailTo: '', emailToName: '', emailContext: '', emailSubject: '', emailBody: '', emailModel: '',
+      emailTo: '', emailToName: '', emailContext: '', emailSubject: '', emailBody: '', emailModel: '', emailQuestions: [], emailAnswers: {},
       messages: [], replyDraft: '', replyNotes: '', replyModel: '',
       createdAt: now, updatedAt: now,
       ...fields,

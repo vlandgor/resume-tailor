@@ -128,11 +128,13 @@ async function writeEmail(id, { provider, model, instructions = '' }) {
     system: prompts.EMAIL_SYSTEM,
     user: prompts.emailUser({
       resume, profile: store.getCareerProfile(), jobText: a.jobText, company: a.company, title: a.title,
-      toName: a.emailToName, context: a.emailContext, instructions,
+      toName: a.emailToName, context: a.emailContext, answers: { ...store.getEmailFacts(), ...(a.emailAnswers || {}) }, instructions,
     }),
   });
   const out = prompts.parseEmail(raw);
-  return store.patchApp(id, { emailSubject: out.subject, emailBody: out.body, emailModel: `${provider}/${model}` });
+  // Missing details: keep the old draft and ask the questions instead of writing placeholders.
+  if (out.questions.length) return store.patchApp(id, { emailQuestions: out.questions });
+  return store.patchApp(id, { emailSubject: out.subject, emailBody: out.body, emailQuestions: [], emailModel: `${provider}/${model}` });
 }
 
 // ---------- sidebar ----------
@@ -556,6 +558,8 @@ async function draftReply(id, { provider, model, instructions = '' }) {
 
 // Application email: for positions you apply to by writing to someone, not through a website.
 function renderEmailTab(a, patch) {
+  const facts = store.getEmailFacts();
+  const placeholders = prompts.findPlaceholders(`${a.emailSubject}\n${a.emailBody}`);
   $('#tabBody').innerHTML = `<div class="narrow">
     <p class="muted" style="margin-top:0">For positions you apply to by email. Uses your tailored resume (or base resume), career profile and
       the job posting if there is one. Attach the resume PDF yourself: email apps can't receive attachments from a link.</p>
@@ -570,6 +574,15 @@ function renderEmailTab(a, patch) {
       <input id="e-instr" class="instr" placeholder="Instructions (optional), e.g. mention I can start in January">
       <button id="e-go" class="primary">${a.emailBody ? 'Rewrite' : 'Write email'}</button>
     </div>
+    ${(a.emailQuestions || []).length ? `<div class="banner" id="e-qs">
+      <b>Before I write this email, I need a few details</b> (the posting asks for them and they aren't in your resume or profile):
+      ${a.emailQuestions.map((q, i) => `<label>${esc(q)}</label><input data-q="${i}" value="${esc((a.emailAnswers || {})[q] || '')}">`).join('')}
+      <div class="row" style="margin-top:10px;gap:12px;flex-wrap:wrap">
+        <button id="e-answer" class="primary">Write email with these answers</button>
+        <label class="chk"><input type="checkbox" id="e-remember"> Remember these answers for future emails</label>
+      </div></div>` : ''}
+    ${placeholders.length ? `<div class="banner err-banner">This email still has placeholders: <b>${placeholders.map(esc).join(', ')}</b>.
+      Replace them before sending, or press Rewrite so I ask you for the missing details.</div>` : ''}
     <label>Subject</label>
     <input id="e-subj" value="${esc(a.emailSubject)}" placeholder="The subject appears here">
     <label>Email</label>
@@ -582,6 +595,10 @@ function renderEmailTab(a, patch) {
       <span class="muted" style="font-size:12px">${a.emailModel ? `Written with ${esc(a.emailModel)}. ` : ''}</span>
       <span id="saveStatus" class="muted"></span>
     </div>
+    ${Object.keys(facts).length ? `<details style="margin-top:18px"><summary class="muted">Saved answers used in every email (${Object.keys(facts).length})</summary>
+      ${Object.entries(facts).map(([q, v]) => `<div class="row" style="gap:8px;margin:6px 0"><span style="flex:1"><b>${esc(q)}</b> ${esc(v)}</span>
+        <button class="icon-btn" data-forget="${esc(q)}" title="Forget this answer" aria-label="Forget this answer">✕</button></div>`).join('')}
+    </details>` : ''}
   </div>`;
   const getModel = initPicker('g');
   const fields = [['emailToName', '#e-name'], ['emailTo', '#e-to'], ['emailContext', '#e-ctx'], ['emailSubject', '#e-subj'], ['emailBody', '#e-body']];
@@ -605,11 +622,29 @@ function renderEmailTab(a, patch) {
   $('#e-copy-s').onclick = () => copy('#e-subj', 'Subject');
   $('#e-copy-b').onclick = () => copy('#e-body', 'Email');
   $('#e-open').onclick = e => { if (!$('#e-body').value.trim()) { e.preventDefault(); toast('Write the email first', true); } };
+  const write = btn => {
+    for (const [key, sel] of fields.slice(0, 3)) patch({ [key]: $(sel).value });
+    runAction(btn, getModel, 'Writing…', m => writeEmail(a.id, { ...m, instructions: $('#e-instr').value.trim() }));
+  };
   $('#e-go').onclick = e => {
     if (a.emailBody && !confirm('This replaces the current email, including your edits. Continue?')) return;
-    for (const [key, sel] of fields.slice(0, 3)) patch({ [key]: $(sel).value });
-    runAction(e.currentTarget, getModel, 'Writing…', m => writeEmail(a.id, { ...m, instructions: $('#e-instr').value.trim() }));
+    write(e.currentTarget);
   };
+  if ($('#e-answer')) $('#e-answer').onclick = e => {
+    const answers = { ...(a.emailAnswers || {}) };
+    document.querySelectorAll('#e-qs [data-q]').forEach(el => { answers[a.emailQuestions[+el.dataset.q]] = el.value.trim(); });
+    const empty = a.emailQuestions.filter(q => !answers[q]);
+    if (empty.length) return toast(`Please answer: ${empty.join(' / ')}`, true);
+    patch({ emailAnswers: answers });
+    if ($('#e-remember').checked) store.saveEmailFacts({ ...facts, ...Object.fromEntries(a.emailQuestions.map(q => [q, answers[q]])) });
+    write(e.currentTarget);
+  };
+  document.querySelectorAll('[data-forget]').forEach(b => (b.onclick = () => {
+    const next = store.getEmailFacts();
+    delete next[b.dataset.forget];
+    store.saveEmailFacts(next);
+    route();
+  }));
 }
 
 function renderMessagesTab(a, patch) {
