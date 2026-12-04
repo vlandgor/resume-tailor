@@ -12,7 +12,8 @@ try { process.loadEnvFile('.env'); } catch { /* no .env file */ }
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || '';
 // Google OAuth client ID (public) for "Save as PDF" via Google Drive. Optional: without it, Save as PDF prints.
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+// Public value (it identifies the app, it isn't a secret); a GOOGLE_CLIENT_ID variable overrides it.
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '586763485178-4771tm49qip79pjunmp88dmfscagbld3.apps.googleusercontent.com';
 if (!SUPABASE_URL || !SUPABASE_KEY) console.warn('\n  ! SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY not set: the app will show a setup message.\n');
 
 fs.rmSync('dist', { recursive: true, force: true });
