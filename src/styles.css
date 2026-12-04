@@ -141,6 +141,29 @@ button:disabled { opacity: .6; cursor: progress; }
 #toast.show { opacity: 1; transform: none; }
 #toast.err { background: var(--danger); }
 
+/* ---------- progress panel (e.g. Save as PDF) ---------- */
+#progress {
+  position: fixed; bottom: 20px; right: 20px; width: 340px; z-index: 50; padding: 12px 14px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 6px 24px rgba(0,0,0,.18); font-size: 13px;
+}
+#progress .p-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 8px; }
+#progress .p-head .p-x { margin-left: auto; background: none; border: 0; color: var(--muted); font-size: 16px; cursor: pointer; padding: 0 2px; }
+#progress .p-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-bottom: 10px; }
+#progress .p-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+#progress.ok .p-bar > i { background: #2e9d5b; }
+#progress.fail .p-bar > i { background: var(--danger); }
+#progress ol { list-style: none; margin: 0; padding: 0; }
+#progress li { display: flex; align-items: center; gap: 8px; padding: 2px 0; color: var(--muted); }
+#progress li .dot { width: 14px; text-align: center; flex: none; }
+#progress li.active { color: var(--text); }
+#progress li.done { color: var(--text); }
+#progress li.done .dot { color: #2e9d5b; }
+#progress li.failed { color: var(--danger); }
+#progress .p-msg { margin: 8px 0 0; white-space: pre-wrap; }
+#progress.fail .p-msg { color: var(--danger); }
+#progress .p-msg button { margin-left: 6px; }
+
 /* ---------- DOCX-styled resume ---------- */
 .editor.docx-mode { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .docx-box { background: #e9e9ec; border: 1px solid var(--line); border-radius: var(--radius); overflow: auto; max-height: calc(100vh - 60px); position: sticky; top: 0; min-height: 300px; }
@@ -306,6 +329,7 @@ button.google { width: 100%; justify-content: center; gap: 10px; padding: 9px 14
   .company .row { justify-content: space-between; }
   .lead-actions > * { flex: 1 1 auto; justify-content: center; }
 
+  #progress { left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); width: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
   #toast {
     left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right));
     bottom: calc(12px + env(safe-area-inset-bottom)); max-width: none;

@@ -54,11 +54,13 @@ async function api(url, opts, what) {
   return res;
 }
 
-export async function docxToPdf(docxBlob, name, tokenPromise = getToken()) {
+// onStep('upload' | 'export'): progress callbacks for the UI.
+export async function docxToPdf(docxBlob, name, tokenPromise = getToken(), onStep = () => {}) {
   if (!CLIENT_ID) throw new Error('Google PDF export is not configured (GOOGLE_CLIENT_ID).');
   const access = await tokenPromise;
   const auth = { Authorization: `Bearer ${access}` };
 
+  onStep('upload');
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify({ name: `${name} (temporary)`, mimeType: GDOC })], { type: 'application/json' }));
   form.append('file', docxBlob);
@@ -66,6 +68,7 @@ export async function docxToPdf(docxBlob, name, tokenPromise = getToken()) {
     { method: 'POST', headers: auth, body: form }, 'import the document');
   const { id } = await up.json();
   try {
+    onStep('export');
     const pdf = await api(`https://www.googleapis.com/drive/v3/files/${id}/export?mimeType=application/pdf`,
       { headers: auth }, 'export the PDF');
     return await pdf.blob();
