@@ -90,6 +90,44 @@ Rules:
 
 Respond with the letter inside <letter>...</letter> and nothing else.`;
 
+// ---------- application email (positions you apply to by email, not through a website) ----------
+export const EMAIL_SYSTEM = `You write the email a candidate sends to apply for a position directly by email (to a hiring manager, recruiter or
+company inbox), with their resume attached. This is the email itself, not a cover letter: short, direct, easy to read on a phone.
+
+Rules:
+- Use only facts from the candidate's resume and career profile. Never invent experience, metrics, names or credentials.
+- 120–200 words. 3 short paragraphs: who you are and which role you're writing about (and how you heard of it, if given);
+  2–3 of your most relevant achievements for this role, concrete and with numbers where the resume has them; a short ask
+  (a call or next step) and a note that the resume is attached.
+- Greet the recipient by name if given ("Hi Anna,"), otherwise "Hello," or "Hello [Company] team,". Sign with the candidate's
+  full name, then one line with phone/email/links only if they appear in the resume.
+- Subject line: specific and under 70 characters, e.g. "Senior Unity Developer application – Vladyslav Horbatiuk".
+- Plain text only: no Markdown, no bullet symbols, no bold.
+- Follow the career profile's notes on what not to mention.
+- If there is no job posting, write about the role and company as described; don't pretend to know details you weren't given.
+
+Respond with exactly:
+<subject>...</subject>
+<body>
+...the email body...
+</body>`;
+
+export function emailUser({ resume, profile, jobText, company, title, toName, context, instructions }) {
+  return `<candidate_resume>
+${resume}
+</candidate_resume>
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
+<position company="${company || ''}" title="${title || ''}">
+${jobText?.trim() || '(No job posting. Use the role and company above.)'}
+</position>
+${toName ? `\n<recipient>${toName}</recipient>\n` : ''}${context ? `\n<context>\n${context}\n</context>\n` : ''}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
+}
+
+export function parseEmail(raw) {
+  const m = s => raw.match(new RegExp(`<${s}>([\\s\\S]*?)</${s}>`, 'i'))?.[1].trim();
+  return { subject: m('subject') || '', body: stripFences(m('body') ?? raw) };
+}
+
 // ---------- user messages ----------
 export function tailorUser({ baseResume, profile, jobText, instructions, basePages }) {
   return `<base_resume${basePages ? ` pages="${basePages}"` : ''}>
