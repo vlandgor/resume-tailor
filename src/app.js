@@ -5,6 +5,7 @@ import { sb, configured } from './supabase.js';
 import { listModels, complete, providerList } from './providers.js';
 import * as prompts from './prompts.js';
 import { extractResumeText, downloadDocx, mdDocxBlob, printPdf, downloadBlob, fileBase } from './files.js';
+import { PERIODS, toYearly, formatMoney, inputValue } from './salary.js';
 import { googlePdfConfigured, preloadGoogle, getToken, docxToPdf } from './gdrive.js';
 import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } from './docxTemplate.js';
 import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
@@ -118,16 +119,48 @@ async function writeCover(id, { provider, model, instructions = '' }) {
   return store.patchApp(id, { coverMd: prompts.parseCover(raw), coverModel: `${provider}/${model}` });
 }
 
+// What the AI may say about links, notice period and pay, in the period chosen for this application.
+function aboutFor(a) {
+  const me = store.getAboutMe();
+  const period = a?.salaryPeriod || me.salaryPeriod || 'yearly';
+  return {
+    links: [me.linkedin, me.github, me.portfolio, ...String(me.otherLinks || '').split('\n')].map(x => x.trim()).filter(Boolean),
+    notice: me.noticePeriod.trim(),
+    current: me.baseYearly ? formatMoney(me.baseYearly, me.currency, period) : '',
+    expected: a?.salary?.yearly ? formatMoney(a.salary.yearly, a.salary.currency, period) : '',
+  };
+}
+
+async function suggestSalary(id, { provider, model }) {
+  const a = store.getApp(id);
+  const me = store.getAboutMe();
+  const raw = await complete({
+    provider, model, settings: store.getSettings(),
+    system: prompts.SALARY_SYSTEM,
+    user: prompts.salaryUser({
+      resume: resumeAsText(a) || store.getBaseResume().text, jobText: a.jobText, company: a.company, title: a.title,
+      base: me.baseYearly ? formatMoney(me.baseYearly, me.currency, 'yearly') : '',
+    }),
+  });
+  const out = prompts.parseSalary(raw);
+  return store.patchApp(id, { salary: { ...out, currency: out.currency || me.currency, edited: false } });
+}
+
 async function writeEmail(id, { provider, model, instructions = '' }) {
   const a = store.getApp(id);
   const resume = resumeAsText(a) || store.getBaseResume().text;
   if (!resume.trim()) throw new Error('Add your base resume first.');
   if (!a.jobText.trim() && !a.title && !a.company) throw new Error('Add the position or company first (top of the page), or a description in Job posting.');
+  // Work out the expected salary for this job first, if you've set a base salary and there isn't one yet.
+  if (!a.salary?.yearly && store.getAboutMe().baseYearly) {
+    try { await suggestSalary(id, { provider, model }); } catch { /* the email can still ask */ }
+  }
+  const cur = store.getApp(id);
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: prompts.EMAIL_SYSTEM,
     user: prompts.emailUser({
-      resume, profile: store.getCareerProfile(), jobText: a.jobText, company: a.company, title: a.title,
+      resume, profile: store.getCareerProfile(), about: aboutFor(cur), jobText: a.jobText, company: a.company, title: a.title,
       toName: a.emailToName, context: a.emailContext, answers: { ...store.getEmailFacts(), ...(a.emailAnswers || {}) }, instructions,
     }),
   });
@@ -548,7 +581,7 @@ async function draftReply(id, { provider, model, instructions = '' }) {
     system: prompts.REPLY_SYSTEM,
     user: prompts.replyUser({
       resume: resumeAsText(a) || store.getBaseResume().text,
-      profile: store.getCareerProfile(),
+      profile: store.getCareerProfile(), about: aboutFor(a),
       jobText: a.jobText, company: a.company, title: a.title, notes: a.notes, thread, instructions,
     }),
   });
@@ -569,6 +602,9 @@ function renderEmailTab(a, patch) {
     </div>
     <label>Context <span class="muted">(optional: how you heard about it, referral, what you know about the role)</span></label>
     <textarea id="e-ctx" rows="3" placeholder="e.g. Met Anna at the Toronto Unity meetup; they're hiring a VR developer for a training product">${esc(a.emailContext)}</textarea>
+    <p class="muted" style="font-size:12px;margin:8px 0 0">${a.salary?.yearly
+      ? `Expected salary for this job: <b>${esc(formatMoney(a.salary.yearly, a.salary.currency, a.salaryPeriod || store.getAboutMe().salaryPeriod))}</b> · <a href="#/app/${a.id}/job">change</a>`
+      : `No expected salary yet: ${store.getAboutMe().baseYearly ? 'it will be suggested when you write the email' : 'set your current salary in <a href="#/profile">Career profile</a>'}, or set it in <a href="#/app/${a.id}/job">Job posting</a>.`}</p>
     <div class="toolbar" style="margin-top:12px">
       ${pickerHTML('g')}
       <input id="e-instr" class="instr" placeholder="Instructions (optional), e.g. mention I can start in January">
@@ -809,8 +845,44 @@ async function googlePdf(btn, kind, makeDocx, printFallback) {
   busy(btn, false);
 }
 
+function salaryCardHTML(a) {
+  const me = store.getAboutMe();
+  const period = a.salaryPeriod || me.salaryPeriod || 'yearly';
+  const sal = a.salary || {};
+  return `<div class="gen-panel" style="margin-bottom:18px">
+    <h3 style="margin-top:0">Expected salary for this job</h3>
+    ${me.baseYearly ? '' : '<p class="banner" style="margin-top:0">Set your current salary in <a href="#/profile">Career profile → About me</a> first, so suggestions start from it.</p>'}
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <input id="s-amount" type="number" min="0" step="any" style="max-width:160px" value="${inputValue(sal.yearly, period)}" placeholder="Amount">
+      <input id="s-cur" style="max-width:80px" value="${esc(sal.currency || me.currency || 'CAD')}" placeholder="CAD">
+      <select id="s-period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === period ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    </div>
+    ${sal.yearly ? `<p class="muted" style="font-size:12px;margin:6px 0 0">= ${Object.keys(PERIODS).filter(k => k !== period).map(k => esc(formatMoney(sal.yearly, sal.currency, k))).join(' · ')}${me.baseYearly ? ` · your current: ${esc(formatMoney(me.baseYearly, me.currency, period))}` : ''}</p>` : ''}
+    ${sal.reason ? `<p class="muted" style="font-size:12px;margin:6px 0 0">${sal.edited ? 'Edited by you. AI note: ' : ''}${esc(sal.reason)}</p>` : ''}
+    <div class="toolbar" style="margin-top:10px">${pickerHTML('g')}<button id="s-go">${sal.yearly ? 'Re-suggest' : 'Suggest from posting'}</button></div>
+    <p class="muted" style="font-size:12px;margin:4px 0 0">Based on the posting's range (if any), the role and your current salary. Used in emails and recruiter replies, in the period you pick here.</p>
+  </div>`;
+}
+
+function initSalaryCard(a, patch) {
+  const getModel = initPicker('g');
+  const period = () => $('#s-period').value;
+  let t;
+  const saveAmount = () => {
+    const amount = parseFloat($('#s-amount').value);
+    const cur = store.getApp(a.id).salary || {};
+    patch({ salary: amount > 0 ? { ...cur, yearly: Math.round(toYearly(amount, period()) * 100) / 100, currency: $('#s-cur').value.trim().toUpperCase(), edited: true } : null });
+    setSaveStatus('Saved');
+  };
+  $('#s-amount').oninput = () => { clearTimeout(t); t = setTimeout(saveAmount, 500); };
+  $('#s-cur').oninput = () => { clearTimeout(t); t = setTimeout(saveAmount, 500); };
+  $('#s-period').onchange = () => { patch({ salaryPeriod: period() }); route(); };
+  $('#s-go').onclick = e => runAction(e.currentTarget, getModel, 'Thinking…', m => suggestSalary(a.id, m));
+}
+
 function renderJobTab(a, patch) {
   $('#tabBody').innerHTML = `<div class="narrow">
+    ${salaryCardHTML(a)}
     <label style="margin-top:0">Job post link</label>
     <div class="row"><input id="j-url" type="url" value="${esc(a.jobUrl)}" placeholder="https://…">
       ${a.jobUrl ? `<a class="btn" href="${esc(a.jobUrl)}" target="_blank" rel="noopener">Open ↗</a>` : ''}</div>
@@ -820,6 +892,7 @@ function renderJobTab(a, patch) {
     <textarea id="j-notes" rows="5" placeholder="Recruiter name, salary range, interview dates…">${esc(a.notes)}</textarea>
     <p class="muted" id="saveStatus"></p>
   </div>`;
+  initSalaryCard(a, patch);
   for (const [key, sel] of [['jobUrl', '#j-url'], ['jobText', '#j-text'], ['notes', '#j-notes']]) {
     const el = $(sel);
     let t;
@@ -833,12 +906,34 @@ function renderJobTab(a, patch) {
 
 function viewProfile() {
   const text = store.getCareerProfile();
+  const me = store.getAboutMe();
   const words = t => (t.trim() ? t.trim().split(/\s+/).length : 0);
   main.innerHTML = `<div style="max-width:900px">
     <h1>Career profile</h1>
     <p class="muted">Everything you've done, in as much detail as you like: every role, project, number and skill, including things
       that don't fit on 2 pages. Tailoring, cover letters and recruiter replies read this alongside your base resume and may only use
       facts from these two. Markdown works well. Notes like "don't mention X" are followed too.</p>
+    <div class="gen-panel" style="margin-bottom:18px">
+      <h3 style="margin-top:0">About me</h3>
+      <p class="muted" style="margin-top:0">Used in application emails and recruiter replies (links, notice period, current and expected salary).</p>
+      <div class="grid2">
+        <div><label>LinkedIn</label><input id="a-linkedin" type="url" value="${esc(me.linkedin)}" placeholder="https://www.linkedin.com/in/…"></div>
+        <div><label>GitHub</label><input id="a-github" type="url" value="${esc(me.github)}" placeholder="https://github.com/…"></div>
+        <div><label>Portfolio</label><input id="a-portfolio" type="url" value="${esc(me.portfolio)}" placeholder="https://…"></div>
+        <div><label>Notice period at current job</label><input id="a-notice" value="${esc(me.noticePeriod)}" placeholder="e.g. 2 weeks"></div>
+      </div>
+      <label>Other links <span class="muted">(one per line)</span></label>
+      <textarea id="a-other" rows="2" placeholder="https://…">${esc(me.otherLinks)}</textarea>
+      <label>Current (base) salary</label>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <input id="a-salary" type="number" min="0" step="any" style="max-width:160px" value="${inputValue(me.baseYearly, me.salaryPeriod)}" placeholder="Amount">
+        <input id="a-cur" style="max-width:80px" value="${esc(me.currency)}" placeholder="CAD">
+        <select id="a-period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === me.salaryPeriod ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <span class="muted" style="font-size:12px">${me.baseYearly ? esc(Object.keys(PERIODS).filter(k => k !== me.salaryPeriod).map(k => formatMoney(me.baseYearly, me.currency, k)).join(' · ')) : ''}</span>
+      </div>
+      <p class="muted" style="font-size:12px">The period you pick here is the default for new applications; each job can switch it.</p>
+    </div>
+    <h3>Career history</h3>
     <textarea id="p-text" class="big" spellcheck="true" placeholder="## Experience\n### Title · Company · Dates\n- What you built, with numbers…">${esc(text)}</textarea>
     <div class="row" style="margin-top:8px"><span id="saveStatus" class="muted"></span><span style="flex:1"></span>
       <span class="muted" id="p-count" style="font-size:12px">${words(text)} words</span></div>
@@ -853,6 +948,25 @@ function viewProfile() {
     t = setTimeout(save, 700);
   };
   ta.onblur = () => { if (t) save(); };
+
+  let ta2;
+  const saveAbout = () => {
+    const period = $('#a-period').value;
+    const amount = parseFloat($('#a-salary').value);
+    store.saveAboutMe({
+      ...store.getAboutMe(),
+      linkedin: $('#a-linkedin').value.trim(), github: $('#a-github').value.trim(), portfolio: $('#a-portfolio').value.trim(),
+      otherLinks: $('#a-other').value, noticePeriod: $('#a-notice').value.trim(),
+      baseYearly: amount > 0 ? Math.round(toYearly(amount, period) * 100) / 100 : 0,
+      currency: $('#a-cur').value.trim().toUpperCase() || 'CAD', salaryPeriod: period,
+    });
+    setSaveStatus('Saved');
+  };
+  for (const id of ['#a-linkedin', '#a-github', '#a-portfolio', '#a-notice', '#a-other', '#a-salary', '#a-cur']) {
+    $(id).oninput = () => { setSaveStatus('Editing…'); clearTimeout(ta2); ta2 = setTimeout(saveAbout, 500); };
+  }
+  // Switching the period only changes how the salary is shown, not the amount.
+  $('#a-period').onchange = () => { clearTimeout(ta2); store.saveAboutMe({ ...store.getAboutMe(), salaryPeriod: $('#a-period').value }); viewProfile(); };
 }
 
 function viewResume() {

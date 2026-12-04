@@ -90,6 +90,53 @@ Rules:
 
 Respond with the letter inside <letter>...</letter> and nothing else.`;
 
+// ---------- about me + salary (shared by email, replies) ----------
+// about: { links: string[], notice, current, expected } — already formatted strings.
+export function aboutBlock(about = {}) {
+  const lines = [];
+  if (about.links?.length) lines.push(`Links: ${about.links.join(' | ')}`);
+  if (about.notice) lines.push(`Notice period at current job: ${about.notice}`);
+  if (about.current) lines.push(`Current salary (CTC): ${about.current}`);
+  if (about.expected) lines.push(`Expected salary (CTC) for this position: ${about.expected}`);
+  return lines.length ? `\n<about_candidate>\n${lines.join('\n')}\n</about_candidate>\n` : '';
+}
+
+export const SALARY_SYSTEM = `You suggest the salary a candidate should ask for in one specific job application.
+
+Inputs: the job posting, the candidate's resume and current (base) salary.
+Rules:
+- If the posting states a salary range, stay inside it: aim for the middle when the candidate fits the requirements, the upper
+  part when they clearly exceed them (more years, seniority, rare skills the role needs), the lower part when they fall short.
+- If no range is given, estimate from the role, seniority, location and work mode (remote/on-site) of the posting and the
+  candidate's experience, using typical market pay for that market.
+- Normally ask for at least the current salary, unless the posting's maximum is below it (then use the maximum and say so).
+- Use the posting's currency if it names one or the role is clearly in one country; otherwise the candidate's currency.
+- Answer with a yearly amount, rounded to a sensible step (e.g. 1,000 for yearly figures).
+
+Respond with exactly:
+<yearly>number only, no separators or currency</yearly>
+<currency>ISO code, e.g. CAD</currency>
+<reason>One or two short sentences: the range used (or that there was none) and why this point in it.</reason>`;
+
+export function salaryUser({ resume, jobText, company, title, base }) {
+  return `<job_posting company="${company || ''}" title="${title || ''}">
+${jobText || '(no posting text)'}
+</job_posting>
+
+<candidate_resume>
+${resume}
+</candidate_resume>
+
+<current_salary>${base || 'not given'}</current_salary>`;
+}
+
+export function parseSalary(raw) {
+  const m = s => raw.match(new RegExp(`<${s}>([\\s\\S]*?)</${s}>`, 'i'))?.[1].trim();
+  const yearly = Number(String(m('yearly') || '').replace(/[^0-9.]/g, ''));
+  if (!yearly) throw new Error('The model did not return a salary. Try again or pick another model.');
+  return { yearly: Math.round(yearly), currency: (m('currency') || '').toUpperCase().slice(0, 3), reason: m('reason') || '' };
+}
+
 // ---------- application email (positions you apply to by email, not through a website) ----------
 export const EMAIL_SYSTEM = `You write the email a candidate sends to apply for a position directly by email (to a hiring manager, recruiter or
 company inbox), with their resume attached. This is the email itself, not a cover letter: short, direct, easy to read on a phone.
@@ -100,7 +147,9 @@ Rules:
   2–3 of your most relevant achievements for this role, concrete and with numbers where the resume has them; a short ask
   (a call or next step) and a note that the resume is attached.
 - Greet the recipient by name if given ("Hi Anna,"), otherwise "Hello," or "Hello [Company] team,". Sign with the candidate's
-  full name, then one line with phone/email/links only if they appear in the resume.
+  full name, then one line with email and the links from <about_candidate> (full URLs) or the resume.
+- Salary and notice period come from <about_candidate>: "Current CTC" is the current salary, "Expected CTC" the expected salary.
+  Mention salary only if the posting asks for it.
 - Subject line: specific and under 70 characters, e.g. "Senior Unity Developer application – Vladyslav Horbatiuk".
 - Plain text only: no Markdown, no bullet symbols, no bold.
 - Follow the career profile's notes on what not to mention.
@@ -122,13 +171,13 @@ Respond with exactly one of these:
 <q>...</q>
 </questions>`;
 
-export function emailUser({ resume, profile, jobText, company, title, toName, context, answers, instructions }) {
+export function emailUser({ resume, profile, about, jobText, company, title, toName, context, answers, instructions }) {
   const qa = Object.entries(answers || {}).filter(([, v]) => String(v).trim())
     .map(([q, v]) => `<qa><q>${q}</q><a>${String(v).trim()}</a></qa>`).join('\n');
   return `<candidate_resume>
 ${resume}
 </candidate_resume>
-${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}${aboutBlock(about)}
 <position company="${company || ''}" title="${title || ''}">
 ${jobText?.trim() || '(No job posting. Use the role and company above.)'}
 </position>
@@ -229,7 +278,7 @@ The candidate copies your draft, edits it if needed and sends it themselves.
 Rules:
 - Write as the candidate, in the first person, signed with the candidate's first name.
 - Professional, warm and concise: usually 60–180 words. Match the recruiter's tone and language.
-- Answer every question the recruiter asked, using only facts from the candidate's resume, career profile, notes and instructions.
+- Answer every question the recruiter asked, using only facts from the candidate's resume, career profile, <about_candidate>, notes and instructions.
 - NEVER invent facts: availability, dates, salary numbers, notice period, visa status, references or anything else not given.
   When the reply needs one of these and it isn't provided, put a clear placeholder in square brackets, e.g. [your availability], [salary expectation].
 - Do not over-sell or repeat the whole resume; mention at most one or two relevant points if useful.
@@ -244,13 +293,13 @@ Respond with exactly:
 Optional: 0–3 short bullets for the candidate (placeholders to fill, anything suspicious in the message). Empty if nothing.
 </notes>`;
 
-export function replyUser({ resume, profile, jobText, company, title, notes, thread, instructions }) {
+export function replyUser({ resume, profile, about, jobText, company, title, notes, thread, instructions }) {
   const msgs = thread.map(m =>
     `<message from="${m.dir === 'in' ? 'recruiter' : 'candidate'}" date="${m.date.slice(0, 10)}">\n${m.text}\n</message>`).join('\n\n');
   return `<candidate_resume>
 ${resume}
 </candidate_resume>
-${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}${aboutBlock(about)}
 <job_posting company="${company || ''}" title="${title || ''}">
 ${jobText}
 </job_posting>

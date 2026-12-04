@@ -188,6 +188,15 @@ export const store = {
     saveState({ settings: mem.settings });
   },
 
+  // About me: links, current (base) salary stored per year, notice period. Used by emails, replies and salary suggestions.
+  getAboutMe() {
+    return { linkedin: '', github: '', portfolio: '', otherLinks: '', baseYearly: 0, currency: 'CAD', salaryPeriod: 'yearly', noticePeriod: '', ...(mem.settings.aboutMe || {}) };
+  },
+  saveAboutMe(about) {
+    mem.settings = { ...mem.settings, aboutMe: about };
+    saveState({ settings: mem.settings });
+  },
+
   // Answers to questions application emails ask for (notice period, expected salary…), reused in later emails.
   getEmailFacts() { return { ...(mem.settings.emailFacts || {}) }; },
   saveEmailFacts(facts) {
@@ -231,6 +240,7 @@ export const store = {
       changes: '', resumeModel: '',
       coverMd: '', coverModel: '',
       emailTo: '', emailToName: '', emailContext: '', emailSubject: '', emailBody: '', emailModel: '', emailQuestions: [], emailAnswers: {},
+      salary: null, // { yearly, currency, reason, edited }
       messages: [], replyDraft: '', replyNotes: '', replyModel: '',
       createdAt: now, updatedAt: now,
       ...fields,
