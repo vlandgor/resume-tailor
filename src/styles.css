@@ -129,6 +129,7 @@ button:disabled { opacity: .6; cursor: progress; }
 .big { min-height: 60vh; font: 13px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; }
 .key-row { display: grid; grid-template-columns: 200px 1fr auto; gap: 10px; align-items: center; margin: 8px 0; }
 .key-row span { font-weight: 500; }
+.key-link { display: block; font-size: 12px; font-weight: 400; margin-top: 2px; }
 .spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
