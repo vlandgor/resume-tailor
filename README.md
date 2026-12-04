@@ -119,3 +119,15 @@ npm run build   # production build into dist/
 - `src/watch.js`: watchlist and job leads (data + filters)
 - `supabase/functions/scan-watchlist/`: Edge Function that reads the job boards (`boards.js` holds the parsers; test with `node --test supabase/functions/scan-watchlist/boards.test.mjs`)
 - `src/app.js`, `src/styles.css`: UI
+
+## Save as PDF via Google Docs (optional)
+
+With a Google OAuth client ID, "Save as PDF" uploads the DOCX to your Google Drive as a temporary Google Doc,
+has Google export it as PDF (real fonts, selectable text), then deletes it. Scope is `drive.file`: the app only
+sees files it created. Without a client ID, Save as PDF opens the print window.
+
+1. Google Cloud Console → APIs & Services → Library → enable **Google Drive API**.
+2. Credentials → your OAuth client (Web application) → Authorized JavaScript origins: add `https://vlandgor.github.io`
+   (and `http://localhost:5173` for local dev).
+3. OAuth consent screen → Data access → add the scope `.../auth/drive.file`.
+4. GitHub repo → Settings → Secrets and variables → Actions → Variables: `GOOGLE_CLIENT_ID` = the client ID.

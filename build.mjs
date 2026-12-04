@@ -11,6 +11,8 @@ const serve = process.argv.includes('--serve');
 try { process.loadEnvFile('.env'); } catch { /* no .env file */ }
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || '';
+// Google OAuth client ID (public) for "Save as PDF" via Google Drive. Optional: without it, Save as PDF prints.
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 if (!SUPABASE_URL || !SUPABASE_KEY) console.warn('\n  ! SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY not set: the app will show a setup message.\n');
 
 fs.rmSync('dist', { recursive: true, force: true });
@@ -31,7 +33,7 @@ const options = {
   minify: !serve,
   sourcemap: serve,
   logLevel: 'info',
-  define: { __SUPABASE_URL__: JSON.stringify(SUPABASE_URL), __SUPABASE_KEY__: JSON.stringify(SUPABASE_KEY) },
+  define: { __SUPABASE_URL__: JSON.stringify(SUPABASE_URL), __SUPABASE_KEY__: JSON.stringify(SUPABASE_KEY), __GOOGLE_CLIENT_ID__: JSON.stringify(GOOGLE_CLIENT_ID) },
   plugins: [{ name: 'copy-static', setup: b => b.onEnd(copyStatic) }],
 };
 

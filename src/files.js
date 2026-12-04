@@ -119,9 +119,12 @@ export function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export async function mdDocxBlob(app, kind) {
+  return Packer.toBlob(mdToDocx(kind === 'cover' ? app.coverMd : app.resumeMd));
+}
+
 export async function downloadDocx(app, kind) {
-  const md = kind === 'cover' ? app.coverMd : app.resumeMd;
-  downloadBlob(await Packer.toBlob(mdToDocx(md)), `${fileBase(app, kind)}.docx`);
+  downloadBlob(await mdDocxBlob(app, kind), `${fileBase(app, kind)}.docx`);
 }
 
 // ---------- print to PDF ----------
