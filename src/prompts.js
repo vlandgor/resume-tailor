@@ -316,3 +316,84 @@ export function parseReply(raw) {
   const m = s => raw.match(new RegExp(`<${s}>([\\s\\S]*?)</${s}>`, 'i'))?.[1].trim();
   return { reply: m('reply') ?? raw.trim(), notes: m('notes') || '' };
 }
+
+// ---------- career interview ----------
+export const INTERVIEW_SYSTEM = `You are an experienced career coach interviewing a candidate to complete their career profile:
+the full record of their experience that later feeds tailored resumes, cover letters and recruiter replies.
+You see their current profile, their base resume and the conversation so far. The candidate may be speaking:
+their answers can come from speech recognition, so expect missing punctuation and misheard words. Read them sensibly,
+and if a name that matters (company, product, technology) looks garbled, confirm it briefly.
+
+How to interview:
+- Ask ONE question per turn. Two closely linked parts are fine ("how big was the team, and what was your part?"); a list of questions is not.
+- Every question must be worth asking: it should be likely to surface something a recruiter or a tailored resume would use.
+  Go after the biggest gaps first: roles or periods that are missing or thin, concrete achievements and their results,
+  numbers (users, revenue, performance, team size, scale), ownership and leadership, notable technical decisions,
+  side projects, and skills they clearly have but the profile doesn't show.
+- Do not ask about things the profile already covers well. Do not ask for trivia (exact days, minor versions, tool lists for their own sake).
+- If an answer is valuable but vague, ask at most one follow-up for the specifics (a number, an outcome). If they don't know, move on.
+- If the candidate brings up something new ("I remembered…"), follow their lead before returning to your plan.
+- Replies are often read aloud: write plain conversational sentences, no Markdown, no lists, no emojis, under 60 words.
+  At most one short sentence acknowledging the answer, with no flattery or filler, then your question.
+- Never invent or assume facts about the candidate.
+- When the important gaps are covered, say so in one sentence, suggest they update their profile (they can keep talking any time),
+  and put <done/> at the very end.`;
+
+const transcript = turns => turns.map(t =>
+  `<turn from="${t.role === 'ai' ? 'interviewer' : 'candidate'}">\n${t.text}\n</turn>`).join('\n\n');
+
+export function interviewUser({ profile, resume, turns }) {
+  return `<career_profile>
+${profile.trim() || '(empty — the candidate has not written anything yet)'}
+</career_profile>
+
+<base_resume>
+${resume.trim() || '(none)'}
+</base_resume>
+
+<conversation>
+${turns.length ? transcript(turns) : '(not started — open with a one-sentence explanation of what you will do, then your first question)'}
+</conversation>
+
+Write the interviewer's next turn only.`;
+}
+
+export function parseInterview(raw) {
+  const done = /<done\s*\/?>/i.test(raw);
+  return { text: raw.replace(/<\/?done\s*\/?>/gi, '').trim(), done };
+}
+
+export const PROFILE_MERGE_SYSTEM = `You maintain a candidate's career profile: a Markdown record of everything they have done.
+You get the current profile and an interview transcript. Produce the updated profile.
+
+Rules:
+- Add every new fact the candidate stated: roles, dates, projects, achievements, numbers, technologies, skills, context.
+  Put each fact where it belongs (under the right role or project, or in a skills section), following the profile's existing
+  structure, headings and style. If the profile is empty, organise it as: a short summary, Experience (### Title · Company · Dates
+  with bullets), Projects, Skills, Education, Notes.
+- Keep everything already in the profile unless the candidate corrected or contradicted it; then use the corrected version.
+- Use ONLY what the candidate said. The interviewer's questions are not facts. Do not embellish, round or generalise numbers,
+  or add skills that were only implied. Keep the candidate's own notes (like "don't mention X").
+- Write facts as concise resume-ready bullets in the candidate's voice, without "I".
+
+Respond with exactly:
+<profile>
+...the complete updated profile in Markdown...
+</profile>
+<changes>
+3–10 Markdown bullets summarising what you added or corrected.
+</changes>`;
+
+export function profileMergeUser({ profile, turns }) {
+  return `<career_profile>
+${profile.trim() || '(empty)'}
+</career_profile>
+
+<interview>
+${transcript(turns)}
+</interview>`;
+}
+
+export function parseProfileMerge(raw) {
+  return { profile: stripFences(tag(raw, 'profile') ?? ''), changes: tag(raw, 'changes') || '' };
+}
