@@ -9,6 +9,8 @@ import { PERIODS, toYearly, fromYearly, formatMoney } from './salary.js';
 import { googlePdfConfigured, preloadGoogle, getToken, docxToPdf } from './gdrive.js';
 import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } from './docxTemplate.js';
 import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
+import { canListen, canSpeak, createDictation, speak, stopSpeaking } from './voice.js';
+import { lineDiff, withContext } from './diff.js';
 import { watch, makeMatcher, hasFilters, DEFAULT_FILTERS, BOARD_LABEL, boardUrl } from './watch.js';
 
 const $ = s => document.querySelector(s);
@@ -959,7 +961,8 @@ function viewProfile() {
   const me = store.getAboutMe();
   const words = t => (t.trim() ? t.trim().split(/\s+/).length : 0);
   main.innerHTML = `<div style="max-width:900px">
-    <h1>Career profile</h1>
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap"><h1>Career profile</h1>
+      <a href="#/interview" class="btn">🎤 Fill it in by interview</a></div>
     <p class="muted">Everything you've done, in as much detail as you like: every role, project, number and skill, including things
       that don't fit on 2 pages. Tailoring, cover letters and recruiter replies read this alongside your base resume and may only use
       facts from these two. Markdown works well. Notes like "don't mention X" are followed too.</p>
@@ -1011,6 +1014,298 @@ function viewProfile() {
     onChange: ({ yearly, currency }) => { store.saveAboutMe({ ...store.getAboutMe(), baseYearly: yearly, currency }); setSaveStatus('Saved'); },
     onPeriod: period => store.saveAboutMe({ ...store.getAboutMe(), salaryPeriod: period }),
   });
+}
+
+// ---------- career interview ----------
+// Talk (or type) with an AI interviewer that asks only about real gaps; profile updates are reviewed before saving.
+let viewCleanup = null; // the router calls this when leaving a view (stops the mic and speech)
+const IV_LANGS = [['en-US', 'English (US)'], ['en-CA', 'English (Canada)'], ['en-GB', 'English (UK)'], ['uk-UA', 'Українська']];
+const IV_PAUSE_MS = 3500; // hands-free: send after this much silence
+
+function viewInterview() {
+  let iv = store.getInterview();
+  let alive = true, asking = false, prefix = '', pauseTimer = null;
+  const savedLang = localStorage.getItem('rt.iv.lang')
+    || (IV_LANGS.some(([c]) => c === navigator.language) ? navigator.language : 'en-US');
+
+  main.innerHTML = `<div class="msgs iv">
+    <div>
+      <h1 style="margin-bottom:4px">Career interview</h1>
+      <p class="muted" style="margin-top:0">Talk or type about your experience. The interviewer reads your career profile and base resume
+        and asks only about real gaps, one question at a time. Remembered something later? Come back and just tell it.
+        Nothing changes in your profile until you review and approve an update.</p>
+    </div>
+    <div class="toolbar" style="margin:0">
+      ${pickerHTML('iv')}
+      <select id="iv-lang" title="Language for dictation and the read-aloud voice" style="width:auto">
+        ${IV_LANGS.map(([c, l]) => `<option value="${c}" ${c === savedLang ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      ${canSpeak ? '<label class="chk"><input type="checkbox" id="iv-speak"> Read questions aloud</label>' : ''}
+      <span class="spacer"></span>
+      <button id="iv-reset">New interview</button>
+    </div>
+    <div id="iv-review"></div>
+    <div class="thread" id="iv-thread"></div>
+    <div class="gen-panel" id="iv-compose">
+      <textarea id="iv-in" rows="4" placeholder="${canListen ? 'Press Talk and speak, or type here. Your words appear as you talk, and you can fix them before sending.' : 'Type your answer here.'}"></textarea>
+      <div class="row iv-actions">
+        ${canListen ? '<button id="iv-mic" class="mic" title="Start or stop dictation">🎤 Talk</button>' : ''}
+        <button id="iv-send" class="primary" title="Send (Ctrl+Enter)">Send</button>
+        ${canListen ? `<label class="chk" title="After each question, the mic turns on by itself; your answer is sent after a ${IV_PAUSE_MS / 1000}-second pause">
+          <input type="checkbox" id="iv-hands"> Hands-free</label>` : ''}
+        <span id="iv-status" class="muted"></span>
+      </div>
+      <p class="muted iv-note">${canListen
+        ? 'Dictation uses your browser\'s speech service (Chrome sends the audio to Google, Edge to Microsoft, Safari to Apple). Only the text goes to your AI model.'
+        : 'This browser has no dictation. Voice input works in Chrome, Edge and Safari; typing works everywhere.'}</p>
+    </div>
+    <div class="gen-panel" id="iv-update" hidden></div>
+  </div>`;
+
+  const getModel = initPicker('iv');
+  const input = $('#iv-in'), status = $('#iv-status'), mic = $('#iv-mic');
+  const speakBox = $('#iv-speak'), hands = $('#iv-hands');
+  const lang = () => $('#iv-lang').value;
+  if (speakBox) speakBox.checked = localStorage.getItem('rt.iv.speak') === '1';
+  if (hands) hands.checked = localStorage.getItem('rt.iv.hands') === '1';
+  $('#iv-lang').onchange = () => localStorage.setItem('rt.iv.lang', lang());
+  if (speakBox) speakBox.onchange = () => { localStorage.setItem('rt.iv.speak', speakBox.checked ? '1' : '0'); if (!speakBox.checked) stopSpeaking(); };
+  if (hands) hands.onchange = () => {
+    localStorage.setItem('rt.iv.hands', hands.checked ? '1' : '0');
+    if (hands.checked && speakBox && !speakBox.checked) { speakBox.checked = true; speakBox.onchange(); }
+  };
+
+  // ----- dictation -----
+  const setStatus = t => { status.textContent = t || ''; };
+  const dict = canListen ? createDictation({
+    onText: t => {
+      input.value = prefix ? `${prefix} ${t}` : t;
+      input.scrollTop = input.scrollHeight;
+      clearTimeout(pauseTimer);
+      if (hands?.checked && t) {
+        setStatus('Listening… (pause to send)');
+        pauseTimer = setTimeout(() => { if (dict.listening) send(); }, IV_PAUSE_MS);
+      }
+    },
+    onState: (on, err) => {
+      if (!alive) return;
+      mic.classList.toggle('on', on);
+      mic.innerHTML = on ? '■ Stop' : '🎤 Talk';
+      setStatus(on ? 'Listening…' : '');
+      if (!on) clearTimeout(pauseTimer);
+      if (err) toast(err, true);
+    },
+  }) : null;
+  const startMic = () => {
+    if (!dict || dict.listening) return;
+    stopSpeaking();
+    prefix = input.value.trim();
+    dict.start(lang());
+  };
+  if (mic) mic.onclick = () => (dict.listening ? dict.stop() : startMic());
+
+  const say = (text, thenListen = false) => {
+    if (dict?.listening) dict.stop();
+    setStatus('Speaking…');
+    speak(text, lang(), () => {
+      if (!alive) return;
+      setStatus('');
+      if (thenListen && hands?.checked && !asking) startMic();
+    });
+  };
+
+  // ----- conversation -----
+  const renderThread = () => {
+    const t = iv.turns;
+    const parts = t.map((m, k) => `
+      <div class="msg ${m.role === 'me' ? 'out' : ''}">
+        <div class="msg-head"><b>${m.role === 'ai' ? 'Interviewer' : 'You'}</b>
+          ${m.role === 'ai' && canSpeak ? `<button class="icon-btn say" data-say="${k}" title="Read aloud" aria-label="Read aloud">🔊</button>` : ''}</div>
+        <div class="msg-body">${esc(m.text)}</div>
+      </div>${k === iv.appliedUpTo - 1 && k < t.length - 1 ? '<div class="iv-divider">Saved to your profile up to here</div>' : ''}`);
+    if (!t.length) {
+      parts.push(`<div class="gen-panel iv-empty">
+        <p style="margin-top:0">The interviewer will look at what's already in your profile and start with the biggest gap.
+          You can also just start talking about something you remembered.</p>
+        <button id="iv-start" class="primary">Start interview</button></div>`);
+    }
+    if (asking) parts.push('<div class="msg"><div class="msg-body muted"><span class="spinner"></span> Thinking…</div></div>');
+    $('#iv-thread').innerHTML = parts.join('');
+    document.querySelectorAll('[data-say]').forEach(b => (b.onclick = () => say(iv.turns[+b.dataset.say].text)));
+    const st = $('#iv-start');
+    if (st) st.onclick = () => ask();
+    $('#iv-compose').scrollIntoView({ block: 'nearest' });
+  };
+  const setBusy = on => {
+    asking = on;
+    $('#iv-send').disabled = on;
+    $('#iv-reset').disabled = on;
+  };
+
+  async function ask() {
+    let m;
+    try { m = getModel(); } catch (err) { return toast(err.message, true); }
+    setBusy(true);
+    renderThread();
+    try {
+      const raw = await complete({
+        ...m, settings: store.getSettings(), system: prompts.INTERVIEW_SYSTEM,
+        user: prompts.interviewUser({ profile: store.getCareerProfile(), resume: store.getBaseResume().text, turns: iv.turns }),
+      });
+      const out = prompts.parseInterview(raw);
+      if (!out.text) throw new Error('The model returned an empty reply. Try again or pick another model.');
+      iv = store.getInterview();
+      iv = { ...iv, turns: [...iv.turns, { role: 'ai', text: out.text, date: new Date().toISOString(), ...(out.done ? { done: true } : {}) }] };
+      store.saveInterview(iv);
+      setBusy(false);
+      if (!alive) return;
+      renderThread();
+      renderUpdate();
+      if (speakBox?.checked) say(out.text, true);
+    } catch (err) {
+      setBusy(false);
+      if (!alive) return;
+      toast(err.message, true);
+      renderThread();
+    }
+  }
+
+  function send() {
+    clearTimeout(pauseTimer);
+    if (dict?.listening) dict.abort(); // what's in the box is what gets sent
+    const text = input.value.trim();
+    if (!text || asking) return;
+    input.value = '';
+    prefix = '';
+    stopSpeaking();
+    iv = store.getInterview();
+    iv = { ...iv, turns: [...iv.turns, { role: 'me', text, date: new Date().toISOString() }] };
+    store.saveInterview(iv);
+    renderUpdate();
+    ask();
+  }
+  $('#iv-send').onclick = send;
+  input.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
+  // Typing while dictating: stop the mic so the two don't fight over the text box.
+  input.addEventListener('keydown', e => { if (dict?.listening && e.key.length === 1) dict.stop(); });
+
+  $('#iv-reset').onclick = () => {
+    const unsaved = iv.turns.slice(iv.appliedUpTo).some(t => t.role === 'me');
+    if (!iv.turns.length) return;
+    if (!confirm(unsaved
+      ? 'Start a new interview? Some answers are not in your profile yet and will be lost. (Use "Update profile" first to keep them.)'
+      : 'Start a new interview? The conversation is cleared; everything already saved stays in your profile.')) return;
+    stopSpeaking();
+    dict?.abort();
+    iv = { turns: [], appliedUpTo: 0, pending: null };
+    store.saveInterview(iv);
+    renderThread();
+    renderUpdate();
+  };
+
+  // ----- profile update -----
+  function renderUpdate() {
+    const box = $('#iv-update');
+    if (iv.pending) { box.hidden = true; return renderReview(); }
+    $('#iv-review').innerHTML = '';
+    const fresh = iv.turns.slice(iv.appliedUpTo).filter(t => t.role === 'me').length;
+    box.hidden = !iv.turns.some(t => t.role === 'me');
+    box.innerHTML = `<div class="row" style="gap:12px;flex-wrap:wrap">
+      <div style="flex:1;min-width:220px"><b>Update your career profile</b>
+        <div class="muted" style="font-size:13px">${fresh
+          ? `${fresh} answer${fresh > 1 ? 's' : ''} not in your profile yet. You'll review the changes before anything is saved.`
+          : 'Everything you said is already in your profile.'}</div></div>
+      <button id="iv-merge" class="primary" ${fresh ? '' : 'disabled'}>Update profile</button></div>`;
+    $('#iv-merge').onclick = e => merge(e.currentTarget);
+  }
+
+  async function merge(btn) {
+    let m;
+    try { m = getModel(); } catch (err) { return toast(err.message, true); }
+    busy(btn, true, 'Updating…');
+    const upTo = iv.turns.length;
+    const from = Math.max(0, iv.appliedUpTo - 1); // include the question that led to the first new answer
+    try {
+      const base = store.getCareerProfile();
+      const raw = await complete({
+        ...m, settings: store.getSettings(), system: prompts.PROFILE_MERGE_SYSTEM,
+        user: prompts.profileMergeUser({ profile: base, turns: iv.turns.slice(from, upTo) }),
+      });
+      const out = prompts.parseProfileMerge(raw);
+      if (!out.profile) throw new Error('The model did not return the profile in the expected format. Try again or pick a stronger model.');
+      iv = { ...store.getInterview(), pending: { profile: out.profile, changes: out.changes, upTo, base, model: `${m.provider}/${m.model}` } };
+      store.saveInterview(iv);
+    } catch (err) {
+      if (alive) { toast(err.message, true); busy(btn, false); }
+      return;
+    }
+    if (alive) { renderUpdate(); $('#iv-review').scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  }
+
+  function renderReview() {
+    const p = iv.pending;
+    const current = store.getCareerProfile();
+    let draft = p.profile, mode = 'diff', t;
+    const shrunk = current.trim() && draft.length < current.length * 0.85;
+    $('#iv-review').innerHTML = `<div class="gen-panel iv-review">
+      <h3 style="margin-top:0">Review the profile update</h3>
+      ${current !== p.base ? '<div class="banner">Your profile was edited after this update was made. Saving replaces it with the version below, so check the removed lines.</div>' : ''}
+      ${shrunk ? '<div class="banner">The updated profile is noticeably shorter than your current one. Check the removed lines before saving.</div>' : ''}
+      ${p.changes ? `<div class="changes">${safeMd(p.changes)}</div>` : ''}
+      <div class="seg" id="iv-rseg" style="margin-bottom:8px"><button data-v="diff" class="on">Changes</button><button data-v="edit">Edit full text</button></div>
+      <div id="iv-rbody"></div>
+      <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
+        <button id="iv-approve" class="primary">Approve and save</button>
+        <button id="iv-discard">Discard</button>
+        <span class="muted" style="font-size:12px">Made with ${esc(p.model)}</span>
+      </div></div>`;
+    const body = $('#iv-rbody');
+    const show = () => {
+      if (mode === 'diff') {
+        const rows = withContext(lineDiff(current, draft));
+        const changed = rows.some(r => r.type === 'add' || r.type === 'del');
+        body.innerHTML = changed
+          ? `<div class="diff">${rows.map(r => `<div class="d-${r.type}">${r.type === 'add' ? '+ ' : r.type === 'del' ? '− ' : r.type === 'skip' ? '' : '  '}${esc(r.text) || '&nbsp;'}</div>`).join('')}</div>`
+          : '<p class="muted">No changes to your profile.</p>';
+      } else {
+        body.innerHTML = '<textarea id="iv-draft" class="big"></textarea>';
+        const ta = $('#iv-draft');
+        ta.value = draft;
+        ta.oninput = () => {
+          draft = ta.value;
+          clearTimeout(t);
+          t = setTimeout(() => { iv = { ...store.getInterview(), pending: { ...p, profile: draft } }; store.saveInterview(iv); }, 600);
+        };
+      }
+    };
+    $('#iv-rseg').onclick = e => {
+      const v = e.target.closest('button')?.dataset.v;
+      if (!v || v === mode) return;
+      mode = v;
+      $('#iv-rseg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+      show();
+    };
+    show();
+    $('#iv-approve').onclick = () => {
+      clearTimeout(t);
+      store.saveCareerProfile(draft);
+      iv = { ...store.getInterview(), appliedUpTo: p.upTo, pending: null };
+      store.saveInterview(iv);
+      toast('Career profile updated');
+      renderThread();
+      renderUpdate();
+    };
+    $('#iv-discard').onclick = () => {
+      if (!confirm('Discard this update? Your answers stay in the conversation, so you can run the update again.')) return;
+      clearTimeout(t);
+      iv = { ...store.getInterview(), pending: null };
+      store.saveInterview(iv);
+      renderUpdate();
+    };
+  }
+
+  renderThread();
+  renderUpdate();
+  viewCleanup = () => { alive = false; clearTimeout(pauseTimer); dict?.abort(); stopSpeaking(); };
 }
 
 function viewResume() {
@@ -1560,12 +1855,14 @@ function migrationBanner() {
 function route() {
   window.onresize = null;
   routeSeq++;
+  if (viewCleanup) { const c = viewCleanup; viewCleanup = null; c(); }
   setNav(false);
   const [, view, id, tab] = location.hash.split('/');
   renderList();
   if (view === 'app' && id) viewApp(id, tab);
   else if (view === 'resume') viewResume();
   else if (view === 'profile') viewProfile();
+  else if (view === 'interview') viewInterview();
   else if (view === 'settings') viewSettings();
   else if (view === 'jobs') viewJobs();
   else if (view === 'watchlist') viewWatchlist();

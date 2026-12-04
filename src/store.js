@@ -188,6 +188,16 @@ export const store = {
     saveState({ settings: mem.settings });
   },
 
+  // Career interview: the running conversation, how much of it is already merged into the profile,
+  // and a proposed profile update waiting for approval. Kept in settings like the profile itself.
+  getInterview() {
+    return { turns: [], appliedUpTo: 0, pending: null, ...(mem.settings.interview || {}) };
+  },
+  saveInterview(iv) {
+    mem.settings = { ...mem.settings, interview: { ...iv, updatedAt: new Date().toISOString() } };
+    saveState({ settings: mem.settings });
+  },
+
   // About me: links, current (base) salary stored per year, notice period. Used by emails, replies and salary suggestions.
   getAboutMe() {
     return { linkedin: '', github: '', portfolio: '', otherLinks: '', baseYearly: 0, currency: 'CAD', salaryPeriod: 'yearly', noticePeriod: '', ...(mem.settings.aboutMe || {}) };
