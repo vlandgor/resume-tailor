@@ -118,6 +118,23 @@ async function writeCover(id, { provider, model, instructions = '' }) {
   return store.patchApp(id, { coverMd: prompts.parseCover(raw), coverModel: `${provider}/${model}` });
 }
 
+async function writeEmail(id, { provider, model, instructions = '' }) {
+  const a = store.getApp(id);
+  const resume = resumeAsText(a) || store.getBaseResume().text;
+  if (!resume.trim()) throw new Error('Add your base resume first.');
+  if (!a.jobText.trim() && !a.title && !a.company) throw new Error('Add the position or company first (top of the page), or a description in Job posting.');
+  const raw = await complete({
+    provider, model, settings: store.getSettings(),
+    system: prompts.EMAIL_SYSTEM,
+    user: prompts.emailUser({
+      resume, profile: store.getCareerProfile(), jobText: a.jobText, company: a.company, title: a.title,
+      toName: a.emailToName, context: a.emailContext, instructions,
+    }),
+  });
+  const out = prompts.parseEmail(raw);
+  return store.patchApp(id, { emailSubject: out.subject, emailBody: out.body, emailModel: `${provider}/${model}` });
+}
+
 // ---------- sidebar ----------
 function renderList() {
   const q = $('#search').value.toLowerCase();
@@ -250,8 +267,8 @@ function viewNew() {
     <h1>New application</h1>
     <p class="muted">Paste the job description, pick a model, and tailor.</p>
     ${base.text ? '' : '<div class="banner">You haven\'t added a base resume yet. <a href="#/resume">Add it first →</a></div>'}
-    <label>Job description</label>
-    <textarea id="n-text" rows="14" placeholder="Paste the full job description here."></textarea>
+    <label>Job description <span class="muted">(leave empty if there's no posting: then fill in Position and Company)</span></label>
+    <textarea id="n-text" rows="14" placeholder="Paste the full job description here, or describe the role in a few lines."></textarea>
     <label>Job post link <span class="muted">(optional, for your reference)</span></label>
     <input id="n-url" type="url" placeholder="https://…">
     <div class="grid2">
@@ -265,6 +282,7 @@ function viewNew() {
     <div class="row" style="margin-top:20px; gap:16px">
       <button id="n-go" class="primary">Tailor resume</button>
       <label class="chk"><input type="checkbox" id="n-cover"> Also write a cover letter</label>
+      <label class="chk"><input type="checkbox" id="n-email"> Also write an application email</label>
     </div>
   </div>`;
   const getModel = initPicker('n');
@@ -273,13 +291,14 @@ function viewNew() {
     const btn = e.currentTarget;
     let m;
     try { m = getModel(); } catch (err) { return toast(err.message, true); }
-    const jobText = $('#n-text').value.trim();
-    if (!jobText) return toast('Add the job description first', true);
+    const title = $('#n-title').value.trim(), company = $('#n-company').value.trim();
+    const jobText = $('#n-text').value.trim()
+      || (title || company ? `No job posting: applying by email.\nPosition: ${title || '(not specified)'}\nCompany: ${company || '(not specified)'}` : '');
+    if (!jobText) return toast('Add the job description, or at least the position and company', true);
 
     busy(btn, true, 'Tailoring… (usually 20–90 s)');
     const a = store.createApp({
-      jobUrl: $('#n-url').value.trim(), jobText,
-      title: $('#n-title').value.trim(), company: $('#n-company').value.trim(),
+      jobUrl: $('#n-url').value.trim(), jobText, title, company,
     });
     try {
       await tailor(a.id, { ...m, instructions: $('#n-instr').value.trim() }, stepper(btn));
@@ -287,10 +306,14 @@ function viewNew() {
         stepper(btn)('Writing cover letter…');
         await writeCover(a.id, m);
       }
+      if ($('#n-email').checked) {
+        stepper(btn)('Writing email…');
+        await writeEmail(a.id, m);
+      }
     } catch (err) {
       toast(err.message, true); // the draft is kept so nothing pasted is lost
     }
-    location.hash = `#/app/${a.id}`;
+    location.hash = `#/app/${a.id}${$('#n-email').checked ? '/email' : ''}`;
   };
 }
 
@@ -298,7 +321,7 @@ function viewApp(id, tab = 'resume') {
   const a = store.getApp(id);
   if (!a) { location.hash = '#/new'; return; }
   const nMsg = (a.messages || []).length;
-  const TABS = { resume: 'Resume', cover: 'Cover letter', messages: `Messages${nMsg ? ` (${nMsg})` : ''}`, job: 'Job posting' };
+  const TABS = { resume: 'Resume', cover: 'Cover letter', email: 'Email', messages: `Messages${nMsg ? ` (${nMsg})` : ''}`, job: 'Job posting' };
   main.innerHTML = `
     <header class="app-head">
       <div class="fields">
@@ -328,6 +351,7 @@ function viewApp(id, tab = 'resume') {
   if (tab === 'job') return renderJobTab(a, patch);
   if (tab === 'messages') return renderMessagesTab(a, patch);
   if (tab === 'cover') return renderCoverTab(a, patch);
+  if (tab === 'email') return renderEmailTab(a, patch);
   return renderResumeTab(a, patch);
 }
 
@@ -528,6 +552,64 @@ async function draftReply(id, { provider, model, instructions = '' }) {
   });
   const out = prompts.parseReply(raw);
   return store.patchApp(id, { replyDraft: out.reply, replyNotes: out.notes, replyModel: `${provider}/${model}` });
+}
+
+// Application email: for positions you apply to by writing to someone, not through a website.
+function renderEmailTab(a, patch) {
+  $('#tabBody').innerHTML = `<div class="narrow">
+    <p class="muted" style="margin-top:0">For positions you apply to by email. Uses your tailored resume (or base resume), career profile and
+      the job posting if there is one. Attach the resume PDF yourself: email apps can't receive attachments from a link.</p>
+    <div class="grid2">
+      <div><label>Recipient name <span class="muted">(optional)</span></label><input id="e-name" value="${esc(a.emailToName)}" placeholder="e.g. Anna Smith"></div>
+      <div><label>Recipient email</label><input id="e-to" type="email" value="${esc(a.emailTo)}" placeholder="jobs@company.com"></div>
+    </div>
+    <label>Context <span class="muted">(optional: how you heard about it, referral, what you know about the role)</span></label>
+    <textarea id="e-ctx" rows="3" placeholder="e.g. Met Anna at the Toronto Unity meetup; they're hiring a VR developer for a training product">${esc(a.emailContext)}</textarea>
+    <div class="toolbar" style="margin-top:12px">
+      ${pickerHTML('g')}
+      <input id="e-instr" class="instr" placeholder="Instructions (optional), e.g. mention I can start in January">
+      <button id="e-go" class="primary">${a.emailBody ? 'Rewrite' : 'Write email'}</button>
+    </div>
+    <label>Subject</label>
+    <input id="e-subj" value="${esc(a.emailSubject)}" placeholder="The subject appears here">
+    <label>Email</label>
+    <textarea id="e-body" rows="14" placeholder="The email appears here. Edit it freely; it saves automatically.">${esc(a.emailBody)}</textarea>
+    <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+      <button id="e-copy-s">Copy subject</button>
+      <button id="e-copy-b">Copy email</button>
+      <a id="e-open" class="btn primary" href="#">Open in email app</a>
+      <a class="btn" href="#/app/${a.id}/resume">Resume PDF →</a>
+      <span class="muted" style="font-size:12px">${a.emailModel ? `Written with ${esc(a.emailModel)}. ` : ''}</span>
+      <span id="saveStatus" class="muted"></span>
+    </div>
+  </div>`;
+  const getModel = initPicker('g');
+  const fields = [['emailToName', '#e-name'], ['emailTo', '#e-to'], ['emailContext', '#e-ctx'], ['emailSubject', '#e-subj'], ['emailBody', '#e-body']];
+  const mailto = () => {
+    const q = new URLSearchParams({ subject: $('#e-subj').value, body: $('#e-body').value }).toString().replace(/\+/g, '%20');
+    $('#e-open').href = `mailto:${encodeURIComponent($('#e-to').value.trim()).replace(/%40/g, '@')}?${q}`;
+  };
+  mailto();
+  for (const [key, sel] of fields) {
+    let t;
+    $(sel).oninput = () => {
+      mailto();
+      setSaveStatus('Editing…');
+      clearTimeout(t);
+      t = setTimeout(() => { patch({ [key]: $(sel).value }); setSaveStatus('Saved'); }, 400);
+    };
+  }
+  const copy = async (sel, what) => {
+    try { await navigator.clipboard.writeText($(sel).value); toast(`${what} copied`); } catch { toast('Copy failed: select the text and copy it manually', true); }
+  };
+  $('#e-copy-s').onclick = () => copy('#e-subj', 'Subject');
+  $('#e-copy-b').onclick = () => copy('#e-body', 'Email');
+  $('#e-open').onclick = e => { if (!$('#e-body').value.trim()) { e.preventDefault(); toast('Write the email first', true); } };
+  $('#e-go').onclick = e => {
+    if (a.emailBody && !confirm('This replaces the current email, including your edits. Continue?')) return;
+    for (const [key, sel] of fields.slice(0, 3)) patch({ [key]: $(sel).value });
+    runAction(e.currentTarget, getModel, 'Writing…', m => writeEmail(a.id, { ...m, instructions: $('#e-instr').value.trim() }));
+  };
 }
 
 function renderMessagesTab(a, patch) {
