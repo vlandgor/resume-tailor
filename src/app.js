@@ -4,9 +4,9 @@ import { store } from './store.js';
 import { sb, configured } from './supabase.js';
 import { listModels, complete, providerList } from './providers.js';
 import * as prompts from './prompts.js';
-import { extractResumeText, downloadDocx, printPdf, downloadBlob, fileBase } from './files.js';
+import { extractResumeText, downloadDocx, printPdf, downloadBlob, fileBase, mdPrintHtml, savePdf } from './files.js';
 import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } from './docxTemplate.js';
-import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
+import { renderDocx, measureDocxPages, measureMdPages, printDocx, docxPrintHtml } from './preview.js';
 import { watch, makeMatcher, hasFilters, DEFAULT_FILTERS, BOARD_LABEL, boardUrl } from './watch.js';
 
 const $ = s => document.querySelector(s);
@@ -371,6 +371,7 @@ function renderResumeTab(a, patch) {
       <button id="g-fit" ${a.pages > PAGE_LIMIT ? '' : 'hidden'}>Fit to 2 pages</button>
       <span id="saveStatus"></span>
       <button id="dl-docx">Download .docx</button>
+      <button id="dl-print" title="Open the browser's print window">Print</button>
       <button id="dl-pdf" class="primary">Save as PDF</button>
     </div>
     ${a.changes ? `<details class="changes"><summary>What was changed</summary>${safeMd(a.changes)}</details>` : ''}
@@ -434,13 +435,24 @@ function renderResumeTab(a, patch) {
       else await downloadDocx(cur, 'resume');
     } catch (e) { toast(e.message, true); }
   };
-  $('#dl-pdf').onclick = async () => {
+  $('#dl-print').onclick = async () => {
     const w = isDocx ? window.open('', '_blank') : null;
     try {
       const cur = store.getApp(a.id);
       if (isDocx) await printDocx(await resumeBlob(cur), fileBase(cur, 'resume'), cur.page, cur.fonts, w);
       else printPdf(cur, 'resume');
     } catch (e) { w?.close(); toast(e.message, true); }
+  };
+  $('#dl-pdf').onclick = async e => {
+    const btn = e.currentTarget;
+    busy(btn, true, 'Making PDF…');
+    try {
+      const cur = store.getApp(a.id);
+      const name = fileBase(cur, 'resume');
+      const html = isDocx ? await docxPrintHtml(await resumeBlob(cur), name, cur.page, cur.fonts) : mdPrintHtml(cur, 'resume');
+      await savePdf(html, name);
+    } catch (err) { toast(`${err.message} You can use Print instead.`, true); }
+    busy(btn, false);
   };
   $('#g-go').onclick = e => {
     if (!confirm('This replaces the current version, including your manual edits. Continue?')) return;
@@ -469,6 +481,7 @@ function renderCoverTab(a, patch) {
       <span class="spacer"></span>
       <span id="saveStatus"></span>
       <button id="dl-docx">Download .docx</button>
+      <button id="dl-print" title="Open the browser's print window">Print</button>
       <button id="dl-pdf" class="primary">Save as PDF</button>
     </div>
     ${a.coverModel ? `<p class="muted" style="margin:0 0 10px;font-size:12px">Generated with ${esc(a.coverModel)} · edits save automatically.</p>` : ''}
@@ -492,7 +505,16 @@ function renderCoverTab(a, patch) {
     }, 500);
   };
   $('#dl-docx').onclick = async () => { try { await downloadDocx(store.getApp(a.id), 'cover'); } catch (e) { toast(e.message, true); } };
-  $('#dl-pdf').onclick = () => { try { printPdf(store.getApp(a.id), 'cover'); } catch (e) { toast(e.message, true); } };
+  $('#dl-print').onclick = () => { try { printPdf(store.getApp(a.id), 'cover'); } catch (e) { toast(e.message, true); } };
+  $('#dl-pdf').onclick = async e => {
+    const btn = e.currentTarget;
+    busy(btn, true, 'Making PDF…');
+    try {
+      const cur = store.getApp(a.id);
+      await savePdf(mdPrintHtml(cur, 'cover'), fileBase(cur, 'cover'));
+    } catch (err) { toast(`${err.message} You can use Print instead.`, true); }
+    busy(btn, false);
+  };
   $('#g-go').onclick = e => {
     if (!confirm('This replaces the current letter, including your manual edits. Continue?')) return;
     go(e.currentTarget, getModel, $('#g-instr').value.trim());

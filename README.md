@@ -119,3 +119,13 @@ npm run build   # production build into dist/
 - `src/watch.js`: watchlist and job leads (data + filters)
 - `supabase/functions/scan-watchlist/`: Edge Function that reads the job boards (`boards.js` holds the parsers; test with `node --test supabase/functions/scan-watchlist/boards.test.mjs`)
 - `src/app.js`, `src/styles.css`: UI
+
+## One-click PDF (optional)
+
+"Save as PDF" downloads a real PDF file (selectable text, same layout as the preview) through your own
+[Gotenberg](https://gotenberg.dev) server. Without it, use the **Print** button and pick "Save as PDF".
+
+1. Railway → New → Template → "Gotenberg" (the one with basic auth). Note its public URL, username and password.
+2. Supabase → Edge Functions → Secrets: add `GOTENBERG_URL`, `GOTENBERG_USER`, `GOTENBERG_PASSWORD`.
+3. The `make-pdf` function (supabase/functions/make-pdf) must be deployed with JWT verification on:
+   `npx supabase functions deploy make-pdf`

@@ -5,6 +5,7 @@ import { Document, Packer, Paragraph, TextRun, AlignmentType, BorderStyle } from
 import { marked } from 'marked';
 import { safeMd } from './safe.js';
 import { linesToPlain } from './docxTemplate.js';
+import { sb } from './supabase.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.mjs', import.meta.url).href;
 
@@ -144,13 +145,31 @@ h2, h3 { break-after: avoid; } li { break-inside: avoid; }
   .page { background: #fff; width: 8.5in; min-height: 11in; margin: 24px auto; padding: 0.6in; box-shadow: 0 2px 12px rgba(0,0,0,.15); }
 }`;
 
-export function printPdf(app, kind) {
+// Print-ready HTML for Markdown documents (cover letters, resumes without a DOCX template).
+export function mdPrintHtml(app, kind) {
   const md = kind === 'cover' ? app.coverMd : app.resumeMd;
   const title = fileBase(app, kind).replace(/[<>&"]/g, '');
+  const carlito = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&display=swap">';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${carlito}<style>${PRINT_CSS}</style></head>
+<body><div class="page">${safeMd(md || '')}</div></body></html>`;
+}
+
+export function printPdf(app, kind) {
   const w = window.open('', '_blank');
-  if (!w) throw new Error('Pop-up blocked. Allow pop-ups for this site to save PDFs.');
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>${PRINT_CSS}</style></head>
-<body><div class="page">${safeMd(md || '')}</div></body></html>`);
+  if (!w) throw new Error('Pop-up blocked. Allow pop-ups for this site to print.');
+  w.document.write(mdPrintHtml(app, kind));
   w.document.close();
   setTimeout(() => { w.focus(); w.print(); }, 400);
+}
+
+// Real PDF file via the make-pdf Edge Function (your own Gotenberg server). Throws if it isn't set up.
+export async function savePdf(html, filename) {
+  const { data, error } = await sb.functions.invoke('make-pdf', { body: { html } });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* not JSON */ }
+    throw new Error(msg);
+  }
+  if (!(data instanceof Blob) || !data.size) throw new Error('The PDF converter returned an empty file.');
+  downloadBlob(new Blob([data], { type: 'application/pdf' }), `${filename}.pdf`);
 }

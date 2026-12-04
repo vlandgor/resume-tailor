@@ -128,8 +128,11 @@ export async function measureMdPages(md) {
 
 // Opens the styled resume in a new window and starts the print dialog ("Save as PDF").
 // Pass a window opened synchronously in the click handler: phones block window.open after an await.
-export async function printDocx(blob, title, page, fonts, w = window.open('', '_blank')) {
-  if (!w) throw new Error('Pop-up blocked. Allow pop-ups for this site to save PDFs.');
+// Free stand-ins with the same letter widths, for fonts a converter server may not have installed.
+const METRIC_TWINS = { georgia: 'Gelasio', arial: 'Arimo', helvetica: 'Arimo', 'times new roman': 'Tinos', calibri: 'Carlito', cambria: 'Caladea', 'courier new': 'Cousine' };
+
+// Print-ready HTML of a DOCX: exactly what the preview shows, with page size and margins from the document.
+export async function docxPrintHtml(blob, title, page, fonts = []) {
   const box = offscreen(page.width + 1);
   try {
     await renderAsync(blob, box, box, { ...OPTIONS, renderHeaders: false, renderFooters: false });
@@ -142,12 +145,29 @@ export async function printDocx(blob, title, page, fonts, w = window.open('', '_
       .docx-wrapper > section.docx { padding: 0 !important; margin: 0 !important; width: auto !important; min-height: 0 !important; box-shadow: none !important; }
       .docx-wrapper > section.docx + section.docx { break-before: page; }
       @media screen { body { background: #e9e9ec; } .docx-wrapper { max-width: ${page.width - page.left - page.right}in; margin: 24px auto !important; background: #fff !important; padding: ${page.top}in ${page.right}in !important; box-sizing: content-box; } }`;
-    const links = fontLinks(fonts).map(h => `<link rel="stylesheet" href="${h}">`).join('');
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${title.replace(/[<>&"]/g, '')}</title>${links}<style>${css}</style></head><body>${box.innerHTML}</body></html>`);
-    w.document.close();
-    const go = () => { w.focus(); w.print(); };
-    Promise.race([w.document.fonts.ready, new Promise(r => setTimeout(r, 2500))]).then(() => setTimeout(go, 200));
+    const twins = [...new Set(fonts.map(f => METRIC_TWINS[f.toLowerCase()]).filter(Boolean))];
+    const links = [...fontLinks(fonts), ...twins.map(f => fontHref(f, true))].map(h => `<link rel="stylesheet" href="${h}">`).join('');
+    // After each system font in the styles, add its stand-in: used only where the real font is missing.
+    let body = box.innerHTML;
+    for (const [font, twin] of Object.entries(METRIC_TWINS)) {
+      body = body.replace(new RegExp(`(font-family:[^;"}]*?)((?:&quot;|'|")?${font}(?:&quot;|'|")?)`, 'gi'), `$1$2, ${twin}`);
+    }
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${title.replace(/[<>&"]/g, '')}</title>${links}<style>${css}</style></head><body>${body}</body></html>`;
   } finally {
     box.remove();
   }
+}
+
+// Opens the browser's print window (fallback when the PDF converter isn't available).
+export function printHtml(html, w = window.open('', '_blank')) {
+  if (!w) throw new Error('Pop-up blocked. Allow pop-ups for this site to print.');
+  w.document.write(html);
+  w.document.close();
+  const go = () => { w.focus(); w.print(); };
+  Promise.race([w.document.fonts.ready, new Promise(r => setTimeout(r, 2500))]).then(() => setTimeout(go, 200));
+}
+
+export async function printDocx(blob, title, page, fonts, w = window.open('', '_blank')) {
+  if (!w) throw new Error('Pop-up blocked. Allow pop-ups for this site to print.');
+  printHtml(await docxPrintHtml(blob, title, page, fonts), w);
 }
