@@ -447,7 +447,7 @@ function renderResumeTab(a, patch) {
   if (googlePdfConfigured) {
     preloadGoogle();
     $('#dl-print').onclick = printResume;
-    $('#dl-pdf').onclick = e => googlePdf(e.currentTarget, 'resume', cur => (isDocx ? resumeBlob(cur) : mdDocxBlob(cur, 'resume')));
+    $('#dl-pdf').onclick = e => googlePdf(e.currentTarget, 'resume', cur => (isDocx ? resumeBlob(cur) : mdDocxBlob(cur, 'resume')), printResume);
   } else $('#dl-pdf').onclick = printResume;
   $('#g-go').onclick = e => {
     if (!confirm('This replaces the current version, including your manual edits. Continue?')) return;
@@ -504,7 +504,7 @@ function renderCoverTab(a, patch) {
   if (googlePdfConfigured) {
     preloadGoogle();
     $('#dl-print').onclick = printCover;
-    $('#dl-pdf').onclick = e => googlePdf(e.currentTarget, 'cover', cur => mdDocxBlob(cur, 'cover'));
+    $('#dl-pdf').onclick = e => googlePdf(e.currentTarget, 'cover', cur => mdDocxBlob(cur, 'cover'), printCover);
   } else $('#dl-pdf').onclick = printCover;
   $('#g-go').onclick = e => {
     if (!confirm('This replaces the current letter, including your manual edits. Continue?')) return;
@@ -619,18 +619,76 @@ function renderMessagesTab(a, patch) {
   }));
 }
 
+// Floating step-by-step progress panel. steps: [{ id, label }]. Returns { step(id), done(msg), fail(msg, retry) }.
+function progressPanel(title, steps) {
+  const el = $('#progress');
+  const state = Object.fromEntries(steps.map(s => [s.id, 'pending']));
+  const icon = { pending: '○', active: '<span class="spinner" style="width:11px;height:11px;display:inline-block"></span>', done: '✓', failed: '✕' };
+  let head = title, msg = '', kind = '', extra = null;
+  const render = () => {
+    const n = steps.filter(s => state[s.id] === 'done').length;
+    const active = steps.some(s => state[s.id] === 'active') ? 0.5 : 0;
+    const pct = kind === 'ok' ? 100 : Math.round(((n + active) / steps.length) * 100);
+    el.className = kind;
+    el.innerHTML = `<div class="p-head">${esc(head)}<button class="p-x" aria-label="Close">×</button></div>
+      <div class="p-bar"><i style="width:${pct}%"></i></div>
+      <ol>${steps.map(s => `<li class="${state[s.id]}"><span class="dot">${icon[state[s.id]]}</span>${esc(s.label)}</li>`).join('')}</ol>
+      ${msg ? `<p class="p-msg">${esc(msg)}${extra ? `<button id="p-extra">${esc(extra.label)}</button>` : ''}</p>` : ''}`;
+    el.querySelector('.p-x').onclick = () => { el.hidden = true; };
+    if (extra) $('#p-extra').onclick = () => { el.hidden = true; extra.run(); };
+  };
+  clearTimeout(el._hide);
+  el.hidden = false;
+  render();
+  return {
+    step(id) {
+      for (const s of steps) {
+        if (s.id === id) { state[s.id] = 'active'; break; }
+        if (state[s.id] !== 'done') state[s.id] = 'done';
+      }
+      render();
+    },
+    done(text) {
+      for (const s of steps) state[s.id] = 'done';
+      kind = 'ok'; head = 'PDF saved'; msg = text;
+      render();
+      el._hide = setTimeout(() => { el.hidden = true; }, 6000);
+    },
+    fail(text, fallback) {
+      for (const s of steps) if (state[s.id] === 'active') state[s.id] = 'failed';
+      kind = 'fail'; head = 'PDF failed'; msg = text; extra = fallback;
+      render();
+    },
+  };
+}
+
 // Save as PDF through Google Drive (Google Docs renders the DOCX). The token request must start in the click.
-async function googlePdf(btn, kind, makeDocx) {
+async function googlePdf(btn, kind, makeDocx, printFallback) {
   const auth = getToken(); // first, still inside the click
   auth.catch(() => {});
   const id = location.hash.split('/')[2];
+  const p = progressPanel('Saving PDF…', [
+    { id: 'auth', label: 'Signing in to Google' },
+    { id: 'docx', label: 'Preparing the document' },
+    { id: 'upload', label: 'Uploading to Google Drive' },
+    { id: 'export', label: 'Google Docs is making the PDF' },
+    { id: 'save', label: 'Downloading the file' },
+  ]);
   busy(btn, true, 'Making PDF…');
   try {
+    p.step('auth');
+    await auth;
+    p.step('docx');
     const cur = store.getApp(id);
     const name = fileBase(cur, kind);
     const blob = await makeDocx(cur);
-    downloadBlob(await docxToPdf(blob, name, auth), `${name}.pdf`);
-  } catch (err) { toast(`${err.message} You can use Print instead.`, true); }
+    const pdf = await docxToPdf(blob, name, auth, stage => p.step(stage));
+    p.step('save');
+    downloadBlob(pdf, `${name}.pdf`);
+    p.done(`${name}.pdf (${Math.max(1, Math.round(pdf.size / 1024))} KB) is in your Downloads.`);
+  } catch (err) {
+    p.fail(err.message, printFallback && { label: 'Print instead', run: printFallback });
+  }
   busy(btn, false);
 }
 
