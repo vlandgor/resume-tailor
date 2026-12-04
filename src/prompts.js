@@ -105,14 +105,26 @@ Rules:
 - Plain text only: no Markdown, no bullet symbols, no bold.
 - Follow the career profile's notes on what not to mention.
 - If there is no job posting, write about the role and company as described; don't pretend to know details you weren't given.
+- If the posting asks applicants to include specific details (e.g. total experience, current or expected salary/CTC,
+  notice period, availability, location, work authorization, portfolio link), answer each one in a short "Requested details"
+  block, using the resume, career profile, context and <answers>.
+- NEVER leave placeholders such as [to add], [your salary], TBD or "...". If any requested detail (or anything else the email
+  needs) is not answered by the inputs, do not write the email: reply only with the questions to ask the candidate.
 
-Respond with exactly:
+Respond with exactly one of these:
+1) When everything needed is known:
 <subject>...</subject>
 <body>
 ...the email body...
-</body>`;
+</body>
+2) When something is missing (one short, plain question per missing item, e.g. "What is your expected annual salary (CTC)?"):
+<questions>
+<q>...</q>
+</questions>`;
 
-export function emailUser({ resume, profile, jobText, company, title, toName, context, instructions }) {
+export function emailUser({ resume, profile, jobText, company, title, toName, context, answers, instructions }) {
+  const qa = Object.entries(answers || {}).filter(([, v]) => String(v).trim())
+    .map(([q, v]) => `<qa><q>${q}</q><a>${String(v).trim()}</a></qa>`).join('\n');
   return `<candidate_resume>
 ${resume}
 </candidate_resume>
@@ -120,12 +132,22 @@ ${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n`
 <position company="${company || ''}" title="${title || ''}">
 ${jobText?.trim() || '(No job posting. Use the role and company above.)'}
 </position>
-${toName ? `\n<recipient>${toName}</recipient>\n` : ''}${context ? `\n<context>\n${context}\n</context>\n` : ''}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
+${toName ? `\n<recipient>${toName}</recipient>\n` : ''}${context ? `\n<context>\n${context}\n</context>\n` : ''}${qa ? `\n<answers>\n${qa}\n</answers>\n` : ''}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
 }
 
 export function parseEmail(raw) {
   const m = s => raw.match(new RegExp(`<${s}>([\\s\\S]*?)</${s}>`, 'i'))?.[1].trim();
-  return { subject: m('subject') || '', body: stripFences(m('body') ?? raw) };
+  const qs = m('questions');
+  if (qs != null && !m('body')) {
+    const questions = [...qs.matchAll(/<q>([\s\S]*?)<\/q>/gi)].map(x => x[1].trim()).filter(Boolean);
+    if (questions.length) return { questions, subject: '', body: '' };
+  }
+  return { questions: [], subject: m('subject') || '', body: stripFences(m('body') ?? raw) };
+}
+
+// Leftover placeholders like "[to add]" or "[your salary]" (the email must never be sent with these).
+export function findPlaceholders(text) {
+  return [...new Set((String(text).match(/\[[^\]\n]{2,60}\](?!\()|\bTBD\b/g) || []))];
 }
 
 // ---------- user messages ----------
