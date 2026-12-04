@@ -779,8 +779,9 @@ function viewSettings() {
   const useLegacy = vault === 'none' && Object.keys(legacy).length > 0;
   const keyed = state.providers.filter(p => p.needsKey);
   const mask = k => (k ? `••••${k.slice(-4)}` : '');
+  const keyLink = (url, text) => (url ? `<a class="key-link" href="${esc(url)}" target="_blank" rel="noopener">${text} ↗</a>` : '');
   const keyRows = keyed.map(p => `<div class="key-row">
-      <span>${esc(p.label)}</span>
+      <span>${esc(p.label)}${keyLink(p.keyUrl, 'Get a key')}</span>
       <input type="password" id="k-${p.id}" placeholder="${s.keys[p.id] ? `Saved (${mask(s.keys[p.id])}) — type to replace` : 'Paste API key'}" autocomplete="off">
       ${s.keys[p.id] ? `<label class="chk"><input type="checkbox" id="c-${p.id}"> remove</label>` : '<span></span>'}
     </div>`).join('');
@@ -813,7 +814,7 @@ function viewSettings() {
         </div>
         <p class="muted" style="margin:6px 0 16px;font-size:12px">Different from your sign-in password. ${remember('v-remember')}</p>`
       : `<p class="muted" style="font-size:12px">Unlocked on this device. <button id="v-lock" class="link">Lock now</button></p>`}`}
-    <div class="key-row"><span>Ollama URL</span><input id="s-ollama" value="${esc(s.ollamaUrl)}"><span></span></div>
+    <div class="key-row"><span>Ollama URL${keyLink(state.providers.find(p => p.id === 'ollama')?.keyUrl, 'Download Ollama')}</span><input id="s-ollama" value="${esc(s.ollamaUrl)}"><span></span></div>
 
     <h3 style="margin-top:28px">Default model</h3>
     <p class="muted">Used until you pick something else (the last model you used is remembered too).</p>

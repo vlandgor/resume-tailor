@@ -2,11 +2,12 @@
 // Model lists are fetched live, so new models appear automatically.
 
 export const PROVIDERS = {
-  anthropic: { label: 'Anthropic (Claude)', needsKey: true },
-  openai: { label: 'OpenAI', needsKey: true },
-  gemini: { label: 'Google Gemini', needsKey: true },
-  openrouter: { label: 'OpenRouter (any model)', needsKey: true },
-  ollama: { label: 'Ollama (local)', needsKey: false },
+  // keyUrl: the page where you create an API key (or, for Ollama, download it).
+  anthropic: { label: 'Anthropic (Claude)', needsKey: true, keyUrl: 'https://platform.claude.com/settings/keys' },
+  openai: { label: 'OpenAI', needsKey: true, keyUrl: 'https://platform.openai.com/api-keys' },
+  gemini: { label: 'Google Gemini', needsKey: true, keyUrl: 'https://aistudio.google.com/apikey' },
+  openrouter: { label: 'OpenRouter (any model)', needsKey: true, keyUrl: 'https://openrouter.ai/keys' },
+  ollama: { label: 'Ollama (local)', needsKey: false, keyUrl: 'https://ollama.com/download' },
 };
 
 const ANTHROPIC_HEADERS = key => ({
@@ -127,6 +128,6 @@ export async function complete({ provider, model, system, user, settings }) {
 
 export function providerList(settings) {
   return Object.entries(PROVIDERS).map(([id, p]) => ({
-    id, label: p.label, needsKey: p.needsKey, hasKey: !p.needsKey || !!settings.keys?.[id], locked: p.needsKey && !!settings.keysLocked,
+    id, label: p.label, needsKey: p.needsKey, keyUrl: p.keyUrl, hasKey: !p.needsKey || !!settings.keys?.[id], locked: p.needsKey && !!settings.keysLocked,
   }));
 }
