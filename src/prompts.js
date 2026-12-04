@@ -7,7 +7,8 @@ const TRUTH_RULES = `Hard rules — truthfulness:
 - If the posting asks for something the candidate doesn't have, do not add it — mention it in <changes> as a gap instead.`;
 
 const LENGTH_RULE = `HARD LIMIT — length: the resume MUST fit on at most 2 pages. Never make it longer than the base resume.
-If you need room, cut the least relevant bullets, older roles' detail and filler first. A tight 1–2 page resume beats a crammed one.`;
+If you need room, cut the least relevant bullets, older roles' detail and filler first. A tight 1–2 page resume beats a crammed one.
+ALWAYS KEEP the Education section (degree, school, year, and any credential evaluation) and any certifications, even when they seem less relevant: many employers and ATS filters screen for a degree first. You may shorten them to 1–2 lines, but never remove them.`;
 
 const STYLE_RULES = `Style: concise, impact-focused bullets starting with strong verbs; standard section headings.`;
 
@@ -55,7 +56,7 @@ The formatting of each paragraph (font, color, size, spacing, bullet style) is a
 How to edit:
 - Return the COMPLETE tailored resume in the same line format, one line per paragraph, in the original order.
 - Keep a line: copy it. Edit a line: keep its §id, change the text after "| ".
-- Delete a line: leave it out.
+- Delete a line: leave it out. Never delete the Education section or its lines.
 - Add a line: repeat the §id of a line with the same role (e.g. a sibling bullet in the same job) directly after it. It will get that line's formatting.
 - Lines stay in their original order; you cannot move content to another section.
 - To use an achievement from the career profile, rewrite a less relevant bullet of the SAME role with it, or add a line that repeats a bullet §id of that role. Only roles and projects already in the base resume can appear.
@@ -226,6 +227,7 @@ ${jobText}
 This is an already-tailored version that renders to about ${pages} pages, which breaks the 2-page hard limit.
 Shorten it by roughly ${cut}% of its text so it fits comfortably within 2 pages: drop or condense the least relevant
 bullets for this job first, then trim long sentences. Keep everything that matters most for this posting.
+Never remove the Education section or certifications (you may shorten them to 1–2 lines).
 In <changes>, list what you removed.
 </extra_instructions>`;
 }
