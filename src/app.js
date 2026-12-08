@@ -173,7 +173,7 @@ async function writeEmail(id, { provider, model, instructions = '' }) {
 }
 
 // Screening questions from an application form. Returns the new items (added after the existing ones).
-async function answerQuestions(id, { provider, model, questions, instructions = '' }) {
+async function answerQuestions(id, { provider, model, questions, instructions = '', notes = '' }) {
   const a = store.getApp(id);
   const resume = resumeAsText(a) || store.getBaseResume().text;
   if (!resume.trim()) throw new Error('Add your base resume first.');
@@ -187,7 +187,7 @@ async function answerQuestions(id, { provider, model, questions, instructions = 
     system: prompts.QUESTIONS_SYSTEM,
     user: prompts.questionsUser({
       resume, profile: store.getCareerProfile(), about: aboutFor(cur), jobText: cur.jobText, company: cur.company, title: cur.title,
-      answers: store.getEmailFacts(), questions, instructions,
+      answers: store.getEmailFacts(), questions, instructions, notes,
     }),
   });
   const items = prompts.parseQuestions(raw).map(x => ({ id: crypto.randomUUID(), ...x }));
@@ -756,9 +756,11 @@ function renderQuestionsTab(a, patch) {
           <button class="icon-btn" data-del="${x.id}" title="Delete question" aria-label="Delete question">✕</button></div>
         ${x.need && !x.a ? `<p class="qa-ask">Needs your answer: ${esc(x.need)}</p>` : ''}
         <textarea data-a="${x.id}" rows="${rows(x.a)}" placeholder="${x.need ? 'Type your answer' : 'Answer'}">${esc(x.a)}</textarea>
+        <label class="qa-notes-label">Notes for this question <span class="muted">(new details or how to answer, used when you regenerate)</span></label>
+        <textarea class="qa-notes" data-notes="${x.id}" rows="${Math.max(2, rows(x.notes || ''))}" placeholder="${x.need ? esc(x.need) : 'e.g. also mention the RoboTag multiplayer work, keep it under 200 characters'}">${esc(x.notes || '')}</textarea>
         <div class="row qa-actions">
           <button data-copy="${x.id}">Copy</button>
-          <button data-redo="${x.id}">Answer again</button>
+          <button data-redo="${x.id}" class="primary">Regenerate</button>
           <button data-keep="${x.id}" title="Use this answer for the same question in future applications and emails">${facts[x.q] === x.a && x.a ? 'Remembered ✓' : 'Remember'}</button>
         </div>
       </div>`).join('')}</div>
@@ -794,17 +796,20 @@ Why do you want to join our team?"></textarea>
       save([...list(), ...added]);
     });
   };
-  main.querySelectorAll('[data-a]').forEach(ta => {
+  // Answer and notes text: autosave a moment after typing stops.
+  const autosave = (attr, field) => main.querySelectorAll(`[data-${attr}]`).forEach(ta => {
     let t;
     ta.oninput = () => {
       setSaveStatus('Editing…');
       clearTimeout(t);
       t = setTimeout(() => {
-        save(list().map(x => (x.id === ta.dataset.a ? { ...x, a: ta.value } : x)));
+        save(list().map(x => (x.id === ta.dataset[attr] ? { ...x, [field]: ta.value } : x)));
         setSaveStatus('Saved');
       }, 400);
     };
   });
+  autosave('a', 'a');
+  autosave('notes', 'notes');
   const item = id => list().find(x => x.id === id);
   const valueOf = id => main.querySelector(`[data-a="${id}"]`).value;
   main.querySelectorAll('[data-copy]').forEach(b => (b.onclick = async () => {
@@ -814,9 +819,10 @@ Why do you want to join our team?"></textarea>
   }));
   main.querySelectorAll('[data-redo]').forEach(b => (b.onclick = () => {
     const x = item(b.dataset.redo);
-    runAction(b, getModel, 'Answering…', async m => {
-      const [fresh] = await answerQuestions(a.id, { ...m, questions: x.q, instructions: $('#q-instr').value.trim() });
-      save(list().map(y => (y.id === x.id ? { ...y, a: fresh.a, need: fresh.need } : y)));
+    const notes = main.querySelector(`[data-notes="${x.id}"]`).value;
+    runAction(b, getModel, 'Regenerating…', async m => {
+      const [fresh] = await answerQuestions(a.id, { ...m, questions: x.q, notes, instructions: $('#q-instr').value.trim() });
+      save(list().map(y => (y.id === x.id ? { ...y, a: fresh.a, need: fresh.need, notes } : y)));
     });
   }));
   main.querySelectorAll('[data-keep]').forEach(b => (b.onclick = () => {
