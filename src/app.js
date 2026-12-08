@@ -321,12 +321,33 @@ function initPaneToggle(onPreview) {
 }
 
 // ---------- views ----------
+// Earlier applications for the same position: same posting link, same position at the same company, or the same pasted description.
+const normUrl = u => {
+  try {
+    const x = new URL(u.trim());
+    [...x.searchParams.keys()].filter(k => /^(utm_|ref|source|trk|src)/i.test(k)).forEach(k => x.searchParams.delete(k));
+    return (x.host.replace(/^www\./, '') + x.pathname.replace(/\/+$/, '') + (x.searchParams.toString() ? `?${x.searchParams}` : '')).toLowerCase();
+  } catch { return u.trim().toLowerCase(); }
+};
+const normTxt = t => (t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function findDuplicates({ jobUrl = '', title = '', company = '', jobText = '' }) {
+  const url = jobUrl.trim() && normUrl(jobUrl), t = normTxt(title), c = normTxt(company), txt = normTxt(jobText);
+  return store.listApps().filter(a =>
+    (url && a.jobUrl && normUrl(a.jobUrl) === url)
+    || (t && c && normTxt(a.title) === t && normTxt(a.company) === c)
+    || (txt.length > 200 && normTxt(a.jobText) === txt));
+}
+const dupLabel = a => `${a.title || 'Untitled'}${a.company ? ` at ${a.company}` : ''} (${a.status}, ${ago(a.createdAt)})`;
+const confirmDuplicate = dups => !dups.length
+  || confirm(`You already have ${dups.length === 1 ? 'an application' : `${dups.length} applications`} for this position:\n\n${dups.map(a => '• ' + dupLabel(a)).join('\n')}\n\nCreate another one anyway?`);
+
 function viewNew() {
   const base = store.getBaseResume();
   main.innerHTML = `<div class="narrow">
     <h1>New application</h1>
     <p class="muted">Paste the job description, pick a model, and tailor.</p>
     ${base.text ? '' : '<div class="banner">You haven\'t added a base resume yet. <a href="#/resume">Add it first →</a></div>'}
+    <div id="n-dup"></div>
     <label>Job description <span class="muted">(leave empty if there's no posting: then fill in Position and Company)</span></label>
     <textarea id="n-text" rows="14" placeholder="Paste the full job description here, or describe the role in a few lines."></textarea>
     <label>Job post link <span class="muted">(optional, for your reference)</span></label>
@@ -347,6 +368,14 @@ function viewNew() {
   </div>`;
   const getModel = initPicker('n');
 
+  const dupFields = () => ({ jobUrl: $('#n-url').value, title: $('#n-title').value, company: $('#n-company').value, jobText: $('#n-text').value });
+  const showDup = () => {
+    const dups = findDuplicates(dupFields());
+    $('#n-dup').innerHTML = dups.length ? `<div class="banner err-banner"><b>You've already applied for this position:</b><ul>${
+      dups.map(a => `<li><a href="#/app/${a.id}">${esc(dupLabel(a))}</a></li>`).join('')}</ul></div>` : '';
+  };
+  ['#n-url', '#n-title', '#n-company', '#n-text'].forEach(sel => $(sel).addEventListener('input', showDup));
+
   $('#n-go').onclick = async e => {
     const btn = e.currentTarget;
     let m;
@@ -355,6 +384,7 @@ function viewNew() {
     const jobText = $('#n-text').value.trim()
       || (title || company ? `No job posting: applying by email.\nPosition: ${title || '(not specified)'}\nCompany: ${company || '(not specified)'}` : '');
     if (!jobText) return toast('Add the job description, or at least the position and company', true);
+    if (!confirmDuplicate(findDuplicates(dupFields()))) return;
 
     busy(btn, true, 'Tailoring… (usually 20–90 s)');
     const a = store.createApp({
@@ -1818,6 +1848,8 @@ async function toggleLead(el, lead, company, forceOpen = false) {
     const act = b.dataset.act;
     try {
       if (act === 'tailor') {
+        if (!confirmDuplicate(findDuplicates({ jobUrl: lead.url || '', title: lead.title || '', company: company?.name || '' })))
+          return;
         busy(b, true, 'Opening…');
         const description = await watch.getDescription(lead.id);
         const a = store.createApp({
