@@ -173,7 +173,7 @@ async function writeEmail(id, { provider, model, instructions = '' }) {
 }
 
 // Screening questions from an application form. Returns the new items (added after the existing ones).
-async function answerQuestions(id, { provider, model, questions, instructions = '' }) {
+async function answerQuestions(id, { provider, model, questions, instructions = '', notes = '' }) {
   const a = store.getApp(id);
   const resume = resumeAsText(a) || store.getBaseResume().text;
   if (!resume.trim()) throw new Error('Add your base resume first.');
@@ -187,7 +187,7 @@ async function answerQuestions(id, { provider, model, questions, instructions = 
     system: prompts.QUESTIONS_SYSTEM,
     user: prompts.questionsUser({
       resume, profile: store.getCareerProfile(), about: aboutFor(cur), jobText: cur.jobText, company: cur.company, title: cur.title,
-      answers: store.getEmailFacts(), questions, instructions,
+      answers: store.getEmailFacts(), questions, instructions, notes,
     }),
   });
   const items = prompts.parseQuestions(raw).map(x => ({ id: crypto.randomUUID(), ...x }));
@@ -321,12 +321,33 @@ function initPaneToggle(onPreview) {
 }
 
 // ---------- views ----------
+// Earlier applications for the same position: same posting link, same position at the same company, or the same pasted description.
+const normUrl = u => {
+  try {
+    const x = new URL(u.trim());
+    [...x.searchParams.keys()].filter(k => /^(utm_|ref|source|trk|src)/i.test(k)).forEach(k => x.searchParams.delete(k));
+    return (x.host.replace(/^www\./, '') + x.pathname.replace(/\/+$/, '') + (x.searchParams.toString() ? `?${x.searchParams}` : '')).toLowerCase();
+  } catch { return u.trim().toLowerCase(); }
+};
+const normTxt = t => (t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function findDuplicates({ jobUrl = '', title = '', company = '', jobText = '' }) {
+  const url = jobUrl.trim() && normUrl(jobUrl), t = normTxt(title), c = normTxt(company), txt = normTxt(jobText);
+  return store.listApps().filter(a =>
+    (url && a.jobUrl && normUrl(a.jobUrl) === url)
+    || (t && c && normTxt(a.title) === t && normTxt(a.company) === c)
+    || (txt.length > 200 && normTxt(a.jobText) === txt));
+}
+const dupLabel = a => `${a.title || 'Untitled'}${a.company ? ` at ${a.company}` : ''} (${a.status}, ${ago(a.createdAt)})`;
+const confirmDuplicate = dups => !dups.length
+  || confirm(`You already have ${dups.length === 1 ? 'an application' : `${dups.length} applications`} for this position:\n\n${dups.map(a => '• ' + dupLabel(a)).join('\n')}\n\nCreate another one anyway?`);
+
 function viewNew() {
   const base = store.getBaseResume();
   main.innerHTML = `<div class="narrow">
     <h1>New application</h1>
     <p class="muted">Paste the job description, pick a model, and tailor.</p>
     ${base.text ? '' : '<div class="banner">You haven\'t added a base resume yet. <a href="#/resume">Add it first →</a></div>'}
+    <div id="n-dup"></div>
     <label>Job description <span class="muted">(leave empty if there's no posting: then fill in Position and Company)</span></label>
     <textarea id="n-text" rows="14" placeholder="Paste the full job description here, or describe the role in a few lines."></textarea>
     <label>Job post link <span class="muted">(optional, for your reference)</span></label>
@@ -347,6 +368,14 @@ function viewNew() {
   </div>`;
   const getModel = initPicker('n');
 
+  const dupFields = () => ({ jobUrl: $('#n-url').value, title: $('#n-title').value, company: $('#n-company').value, jobText: $('#n-text').value });
+  const showDup = () => {
+    const dups = findDuplicates(dupFields());
+    $('#n-dup').innerHTML = dups.length ? `<div class="banner err-banner"><b>You've already applied for this position:</b><ul>${
+      dups.map(a => `<li><a href="#/app/${a.id}">${esc(dupLabel(a))}</a></li>`).join('')}</ul></div>` : '';
+  };
+  ['#n-url', '#n-title', '#n-company', '#n-text'].forEach(sel => $(sel).addEventListener('input', showDup));
+
   $('#n-go').onclick = async e => {
     const btn = e.currentTarget;
     let m;
@@ -355,6 +384,7 @@ function viewNew() {
     const jobText = $('#n-text').value.trim()
       || (title || company ? `No job posting: applying by email.\nPosition: ${title || '(not specified)'}\nCompany: ${company || '(not specified)'}` : '');
     if (!jobText) return toast('Add the job description, or at least the position and company', true);
+    if (!confirmDuplicate(findDuplicates(dupFields()))) return;
 
     busy(btn, true, 'Tailoring… (usually 20–90 s)');
     const a = store.createApp({
@@ -726,9 +756,11 @@ function renderQuestionsTab(a, patch) {
           <button class="icon-btn" data-del="${x.id}" title="Delete question" aria-label="Delete question">✕</button></div>
         ${x.need && !x.a ? `<p class="qa-ask">Needs your answer: ${esc(x.need)}</p>` : ''}
         <textarea data-a="${x.id}" rows="${rows(x.a)}" placeholder="${x.need ? 'Type your answer' : 'Answer'}">${esc(x.a)}</textarea>
+        <label class="qa-notes-label">Notes for this question <span class="muted">(new details or how to answer, used when you regenerate)</span></label>
+        <textarea class="qa-notes" data-notes="${x.id}" rows="${Math.max(2, rows(x.notes || ''))}" placeholder="${x.need ? esc(x.need) : 'e.g. also mention the RoboTag multiplayer work, keep it under 200 characters'}">${esc(x.notes || '')}</textarea>
         <div class="row qa-actions">
           <button data-copy="${x.id}">Copy</button>
-          <button data-redo="${x.id}">Answer again</button>
+          <button data-redo="${x.id}" class="primary">Regenerate</button>
           <button data-keep="${x.id}" title="Use this answer for the same question in future applications and emails">${facts[x.q] === x.a && x.a ? 'Remembered ✓' : 'Remember'}</button>
         </div>
       </div>`).join('')}</div>
@@ -764,17 +796,20 @@ Why do you want to join our team?"></textarea>
       save([...list(), ...added]);
     });
   };
-  main.querySelectorAll('[data-a]').forEach(ta => {
+  // Answer and notes text: autosave a moment after typing stops.
+  const autosave = (attr, field) => main.querySelectorAll(`[data-${attr}]`).forEach(ta => {
     let t;
     ta.oninput = () => {
       setSaveStatus('Editing…');
       clearTimeout(t);
       t = setTimeout(() => {
-        save(list().map(x => (x.id === ta.dataset.a ? { ...x, a: ta.value } : x)));
+        save(list().map(x => (x.id === ta.dataset[attr] ? { ...x, [field]: ta.value } : x)));
         setSaveStatus('Saved');
       }, 400);
     };
   });
+  autosave('a', 'a');
+  autosave('notes', 'notes');
   const item = id => list().find(x => x.id === id);
   const valueOf = id => main.querySelector(`[data-a="${id}"]`).value;
   main.querySelectorAll('[data-copy]').forEach(b => (b.onclick = async () => {
@@ -784,9 +819,10 @@ Why do you want to join our team?"></textarea>
   }));
   main.querySelectorAll('[data-redo]').forEach(b => (b.onclick = () => {
     const x = item(b.dataset.redo);
-    runAction(b, getModel, 'Answering…', async m => {
-      const [fresh] = await answerQuestions(a.id, { ...m, questions: x.q, instructions: $('#q-instr').value.trim() });
-      save(list().map(y => (y.id === x.id ? { ...y, a: fresh.a, need: fresh.need } : y)));
+    const notes = main.querySelector(`[data-notes="${x.id}"]`).value;
+    runAction(b, getModel, 'Regenerating…', async m => {
+      const [fresh] = await answerQuestions(a.id, { ...m, questions: x.q, notes, instructions: $('#q-instr').value.trim() });
+      save(list().map(y => (y.id === x.id ? { ...y, a: fresh.a, need: fresh.need, notes } : y)));
     });
   }));
   main.querySelectorAll('[data-keep]').forEach(b => (b.onclick = () => {
@@ -1818,6 +1854,8 @@ async function toggleLead(el, lead, company, forceOpen = false) {
     const act = b.dataset.act;
     try {
       if (act === 'tailor') {
+        if (!confirmDuplicate(findDuplicates({ jobUrl: lead.url || '', title: lead.title || '', company: company?.name || '' })))
+          return;
         busy(b, true, 'Opening…');
         const description = await watch.getDescription(lead.id);
         const a = store.createApp({

@@ -408,8 +408,10 @@ The pasted text may hold one or many questions, copied straight from the form: i
 ("Required", "Select an option"). Split it into separate questions and answer each one.
 
 Rules:
-- Use only facts from the resume, career profile, <about_candidate> and <answers>. Never invent experience, credentials,
-  numbers, legal status or availability.
+- Use only facts from the resume, career profile, <about_candidate>, <answers> and <candidate_notes>. Never invent experience,
+  credentials, numbers, legal status or availability.
+- <candidate_notes>, when present, are the candidate's own notes for this question: new facts, corrections or how they
+  want it answered. Follow them over everything else, and they can answer a question that would otherwise need <need>.
 - Answer in the form's own format:
   - Yes/No: answer "Yes" or "No".
   - Options given: answer with exactly one of the options, copied as written.
@@ -427,7 +429,7 @@ Rules:
 Respond with one <item> per question, in the form's order, and nothing else:
 <item><q>The question, cleaned up (without form noise, but keep the options in brackets, e.g. "... [Yes / No]")</q><a>answer</a><need></need></item>`;
 
-export function questionsUser({ resume, profile, about, jobText, company, title, answers, questions, instructions }) {
+export function questionsUser({ resume, profile, about, jobText, company, title, answers, questions, instructions, notes = '' }) {
   const qa = Object.entries(answers || {}).filter(([, v]) => String(v).trim())
     .map(([q, v]) => `<qa><q>${q}</q><a>${String(v).trim()}</a></qa>`).join('\n');
   return `<candidate_resume>
@@ -441,7 +443,7 @@ ${qa ? `\n<answers>\n${qa}\n</answers>\n` : ''}
 <form_questions>
 ${questions}
 </form_questions>
-${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
+${notes.trim() ? `\n<candidate_notes>\n${notes.trim()}\n</candidate_notes>\n` : ''}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
 }
 
 export function parseQuestions(raw) {
