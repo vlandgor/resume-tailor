@@ -181,7 +181,10 @@ function rewrite(doc, p, text, src) {
   const bold = find(rp => isOn(rp, 'b'));
   const ital = find(rp => isOn(rp, 'i'));
 
+  // Keep inline pictures (e.g. a logo next to the name); everything else is replaced.
+  const pictures = runsOf(src).filter(r => !runText(r) && r.getElementsByTagNameNS(W, 'drawing').length);
   for (const c of Array.from(p.childNodes)) if (!isW(c, 'pPr')) p.removeChild(c);
+  pictures.forEach(r => p.appendChild(r.cloneNode(true)));
 
   for (const seg of segments(text)) {
     const tmpl = seg.b ? (bold || base) : seg.i ? (ital || base) : base;
@@ -216,6 +219,8 @@ export async function buildDocx(templateB64, linesText) {
   const { zip, doc } = await loadDoc(fromB64(templateB64));
   const map = parseLines(linesText);
   const ps = Array.from(doc.getElementsByTagNameNS(W, 'p'));
+  const textOf = el => Array.from(el.getElementsByTagNameNS(W, 't')).map(t => t.textContent).join('');
+  const trText = new Map(Array.from(doc.getElementsByTagNameNS(W, 'tr')).map(tr => [tr, !!textOf(tr).trim()]));
 
   ps.forEach((p, i) => {
     const orig = paraInfo(p);
@@ -238,6 +243,15 @@ export async function buildDocx(templateB64, linesText) {
       anchor = node;
     });
   });
+
+  // A table row whose text was all removed (e.g. a dropped job in a dates | details layout) goes too,
+  // and so does a table left with no rows, so no blank gap remains.
+  for (const tr of Array.from(doc.getElementsByTagNameNS(W, 'tr'))) {
+    if (trText.get(tr) && !textOf(tr).trim()) tr.parentNode.removeChild(tr);
+  }
+  for (const tbl of Array.from(doc.getElementsByTagNameNS(W, 'tbl'))) {
+    if (!kids(tbl, 'tr').length) tbl.parentNode.removeChild(tbl);
+  }
 
   zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
   return zip.generateAsync({ type: 'blob', mimeType: DOCX_MIME });

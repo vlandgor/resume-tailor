@@ -7,21 +7,24 @@ const PX_PER_IN = 96;
 const SYSTEM_FONTS = /^(arial|calibri|cambria|times new roman|times|georgia|verdana|tahoma|helvetica|courier new|courier|segoe ui|garamond|trebuchet ms|symbol|wingdings|aptos|consolas|book antiqua|palatino linotype)$/i;
 const requested = new Set();
 
-function fontHref(family, full) {
+// Variants to try, richest first: some fonts (e.g. Space Grotesk) have bold but no italic.
+const VARIANTS = [':ital,wght@0,400;0,700;1,400;1,700', ':wght@400;700', ''];
+function fontHref(family, level = 0) {
   const fam = encodeURIComponent(family).replace(/%20/g, '+');
-  return `https://fonts.googleapis.com/css2?family=${fam}${full ? ':ital,wght@0,400;0,700;1,400;1,700' : ''}&display=swap`;
+  return `https://fonts.googleapis.com/css2?family=${fam}${VARIANTS[level]}&display=swap`;
 }
 
 // Google Docs fonts (Roboto, Lato, Montserrat…) usually aren't installed locally; pull them from Google Fonts.
 export function fontLinks(fonts = []) {
-  return fonts.filter(f => !SYSTEM_FONTS.test(f)).map(f => fontHref(f, true));
+  return fonts.filter(f => !SYSTEM_FONTS.test(f)).flatMap(f => [fontHref(f, 0), fontHref(f, 1)]);
 }
 export function loadFonts(fonts = []) {
   for (const f of fonts) {
     if (SYSTEM_FONTS.test(f) || requested.has(f)) continue;
     requested.add(f);
-    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: fontHref(f, true) });
-    link.onerror = () => { link.href = fontHref(f, false); link.onerror = null; }; // font without bold/italic variants
+    let level = 0;
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: fontHref(f, level) });
+    link.onerror = () => { if (++level < VARIANTS.length) link.href = fontHref(f, level); }; // fewer variants
     document.head.appendChild(link);
   }
 }
