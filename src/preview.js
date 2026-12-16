@@ -64,10 +64,14 @@ function paginate(container) {
       const cs = getComputedStyle(sec);
       const usable = parseFloat(cs.minHeight) - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
       art.style.position = 'relative'; // makes offsetTop relative to the article
-      const blocks = Array.from(art.children);
+      let blocks = Array.from(art.children);
       let cut = blocks.findIndex(b => b.offsetTop + b.offsetHeight > usable + 1);
       if (cut === -1) break;
-      if (cut === 0) cut = 1; // a single block taller than a page stays put
+      // A table (e.g. a dates | details layout holding a whole section) breaks between its rows, like Word/Docs.
+      if (blocks[cut].tagName === 'TABLE' && splitTable(blocks[cut], usable)) {
+        blocks = Array.from(art.children);
+        cut++;
+      } else if (cut === 0) cut = 1; // a single block taller than a page stays put
       if (cut >= blocks.length) break;
       const next = sec.cloneNode(false);
       const nextArt = art.cloneNode(false);
@@ -77,6 +81,24 @@ function paginate(container) {
       sec = next;
     }
   }
+}
+
+// Splits `table` before the first row that crosses `usable` (px from the article top); the rest goes into
+// a copy of the table placed right after it. Returns false if no row fits on this page.
+function splitTable(table, usable) {
+  const rows = Array.from(table.rows);
+  const box = table.getBoundingClientRect();
+  const k = box.height ? table.offsetHeight / box.height : 1; // undo any zoom on the preview
+  const limit = usable - table.offsetTop;
+  const r = rows.findIndex(tr => (tr.getBoundingClientRect().bottom - box.top) * k > limit + 1);
+  if (r <= 0) return false;
+  const rest = table.cloneNode(false);
+  table.querySelectorAll(':scope > colgroup').forEach(c => rest.appendChild(c.cloneNode(true)));
+  const body = document.createElement('tbody');
+  rows.slice(r).forEach(tr => body.appendChild(tr));
+  rest.appendChild(body);
+  table.after(rest);
+  return true;
 }
 
 function offscreen(widthIn) {
@@ -144,6 +166,7 @@ export async function printDocx(blob, title, page, fonts, w = window.open('', '_
       .docx-wrapper { background: none !important; padding: 0 !important; display: block !important; }
       .docx-wrapper > section.docx { padding: 0 !important; margin: 0 !important; width: auto !important; min-height: 0 !important; box-shadow: none !important; }
       .docx-wrapper > section.docx + section.docx { break-before: page; }
+      section.docx { hyphens: manual !important; }
       @media screen { body { background: #e9e9ec; } .docx-wrapper { max-width: ${page.width - page.left - page.right}in; margin: 24px auto !important; background: #fff !important; padding: ${page.top}in ${page.right}in !important; box-sizing: content-box; } }`;
     const links = fontLinks(fonts).map(h => `<link rel="stylesheet" href="${h}">`).join('');
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${title.replace(/[<>&"]/g, '')}</title>${links}<style>${css}</style></head><body>${box.innerHTML}</body></html>`);
