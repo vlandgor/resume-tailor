@@ -522,3 +522,6 @@ button.google { width: 100%; justify-content: center; gap: 10px; min-height: 40p
 .qa-actions { margin-top: 8px; gap: 6px; }
 .qa-actions button { min-height: 32px; padding: 0 11px; font-size: 12.5px; }
 @media (max-width: 820px) { .qa-actions button { flex: 1 1 auto; justify-content: center; } }
+
+/* docx-preview hyphenates automatically; Word and Google Docs don't, so the preview shouldn't either. */
+section.docx { hyphens: manual !important; }
