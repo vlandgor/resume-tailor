@@ -73,6 +73,18 @@ summary { cursor: pointer; }
 #appList .s { font-size: 12px; display: flex; gap: 8px; align-items: center; justify-content: space-between; white-space: nowrap; overflow: hidden; margin-top: 1px; }
 #appList .s .co { overflow: hidden; text-overflow: ellipsis; color: var(--side-mute); }
 #appList .empty { padding: 10px; color: var(--side-mute); font-size: 13px; }
+/* archive button: appears on hover (always visible on touch screens) */
+#appList .archive-btn {
+  position: absolute; top: 5px; right: 6px; width: 24px; height: 24px; padding: 0; min-height: 0;
+  display: grid; place-items: center; border: 0; border-radius: 6px; background: var(--side-3); color: var(--side-text);
+  opacity: 0; cursor: pointer; transition: opacity .12s;
+}
+#appList .item:hover .archive-btn, #appList .archive-btn:focus-visible { opacity: 1; }
+#appList .archive-btn:hover { background: #5b7ff0; color: #fff; }
+#appList .item:hover .t { padding-right: 26px; }
+@media (hover: none) { #appList .archive-btn { opacity: .75; background: transparent; } #appList .t { padding-right: 26px; } }
+.nav-count { margin-left: auto; font-size: 11px; color: var(--side-mute); }
+.nav-count:empty { display: none; }
 .sidebar-footer { border-top: 1px solid var(--side-line); padding-top: 10px; display: flex; flex-direction: column; gap: 1px; }
 .sidebar-footer a { display: flex; align-items: center; gap: 10px; color: var(--side-text); text-decoration: none; padding: 7px 10px; border-radius: var(--radius); font-size: 13.5px; }
 .sidebar-footer a svg { flex: none; opacity: .7; }
@@ -525,3 +537,14 @@ button.google { width: 100%; justify-content: center; gap: 10px; min-height: 40p
 
 /* docx-preview hyphenates automatically; Word and Google Docs don't, so the preview shouldn't either. */
 section.docx { hyphens: manual !important; }
+
+/* ---------- archive page ---------- */
+#a-search { max-width: 360px; margin: 6px 0 14px; }
+.arch-list { display: flex; flex-direction: column; gap: 8px; }
+.arch-row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 10px 12px; box-shadow: var(--shadow-sm); }
+.arch-main { flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.arch-main .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arch-main .muted { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arch-main:hover .t { color: var(--accent-2); }
+.arch-row .st-tag { text-transform: capitalize; }
+@media (max-width: 640px) { .arch-row { flex-wrap: wrap; } .arch-main { flex-basis: 100%; } }
