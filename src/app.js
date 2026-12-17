@@ -196,16 +196,33 @@ async function answerQuestions(id, { provider, model, questions, instructions = 
 }
 
 // ---------- sidebar ----------
+const ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="3.5" rx="1"/><path d="M2.75 6v6.5a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V6M6.5 9h3"/></svg>';
+const appLabel = a => `${a.title || 'Untitled position'}${a.company ? ` at ${a.company}` : ''}`;
+
+function setArchived(id, archived) {
+  const a = store.patchApp(id, { archived, archivedAt: archived ? new Date().toISOString() : null });
+  toast(archived ? `Archived "${appLabel(a)}"` : `Restored "${appLabel(a)}" to the list`);
+  route();
+}
+
 function renderList() {
   const q = $('#search').value.toLowerCase();
   const cur = location.hash.split('/')[2];
-  const items = store.listApps().filter(a => `${a.title} ${a.company}`.toLowerCase().includes(q));
+  const all = store.listApps();
+  const items = all.filter(a => !a.archived && `${a.title} ${a.company}`.toLowerCase().includes(q));
   $('#appList').innerHTML = items.map(a => `
     <a href="#/app/${a.id}" class="item ${a.id === cur ? 'active' : ''}">
       <div class="t">${esc(a.title || 'Untitled position')}</div>
       <div class="s"><span class="co">${esc(a.company || '—')}</span>
         <span class="status st-${a.status}">${a.status}</span></div>
+      <button class="archive-btn" data-archive="${a.id}" title="Archive" aria-label="Archive ${esc(appLabel(a))}">${ARCHIVE_ICON}</button>
     </a>`).join('') || `<div class="empty">${q ? 'No matches' : 'No applications yet'}</div>`;
+  $('#appList').querySelectorAll('[data-archive]').forEach(btn => (btn.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    setArchived(btn.dataset.archive, true);
+  }));
+  const nArch = all.filter(a => a.archived).length;
+  $('#archiveCount').textContent = nArch || '';
   document.querySelectorAll('[data-nav]').forEach(el =>
     el.classList.toggle('active', location.hash === `#/${el.dataset.nav}`));
 }
@@ -337,7 +354,7 @@ function findDuplicates({ jobUrl = '', title = '', company = '', jobText = '' })
     || (t && c && normTxt(a.title) === t && normTxt(a.company) === c)
     || (txt.length > 200 && normTxt(a.jobText) === txt));
 }
-const dupLabel = a => `${a.title || 'Untitled'}${a.company ? ` at ${a.company}` : ''} (${a.status}, ${ago(a.createdAt)})`;
+const dupLabel = a => `${a.title || 'Untitled'}${a.company ? ` at ${a.company}` : ''} (${a.status}${a.archived ? ', archived' : ''}, ${ago(a.createdAt)})`;
 const confirmDuplicate = dups => !dups.length
   || confirm(`You already have ${dups.length === 1 ? 'an application' : `${dups.length} applications`} for this position:\n\n${dups.map(a => '• ' + dupLabel(a)).join('\n')}\n\nCreate another one anyway?`);
 
@@ -421,9 +438,11 @@ function viewApp(id, tab = 'resume') {
       </div>
       <div class="head-actions">
         <select id="f-status" class="status-pick st-${a.status}" aria-label="Status">${STATUSES.map(s => `<option value="${s}" ${s === a.status ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`).join('')}</select>
+        <button id="archBtn">${a.archived ? 'Unarchive' : 'Archive'}</button>
         <button id="delBtn" class="danger">Delete</button>
       </div>
     </header>
+    ${a.archived ? `<div class="banner">This application is archived${a.archivedAt ? ` (${ago(a.archivedAt)})` : ''}, so it's hidden from the sidebar. <a href="#/archive">All archived →</a></div>` : ''}
     <nav class="tabs">${Object.entries(TABS).map(([k, v]) =>
       `<a href="#/app/${id}/${k}" class="${k === tab ? 'active' : ''}">${v}</a>`).join('')}</nav>
     <section id="tabBody"></section>`;
@@ -433,10 +452,11 @@ function viewApp(id, tab = 'resume') {
   $('#f-title').onchange = e => patchAndList({ title: e.target.value });
   $('#f-company').onchange = e => patchAndList({ company: e.target.value });
   $('#f-status').onchange = e => { e.target.className = `status-pick st-${e.target.value}`; patchAndList({ status: e.target.value }); };
+  $('#archBtn').onclick = () => setArchived(id, !a.archived);
   $('#delBtn').onclick = () => {
     if (!confirm(`Delete "${a.title || 'this application'}"? This can't be undone.`)) return;
     store.deleteApp(id);
-    location.hash = '#/new';
+    location.hash = a.archived ? '#/archive' : '#/new';
   };
 
   if (tab === 'job') return renderJobTab(a, patch);
@@ -2010,6 +2030,44 @@ function migrationBanner() {
   };
 }
 
+// ---------- archive ----------
+let archiveQuery = '';
+function viewArchive() {
+  const list = store.listApps().filter(a => a.archived)
+    .sort((x, y) => (y.archivedAt || y.updatedAt).localeCompare(x.archivedAt || x.updatedAt));
+  main.innerHTML = `
+    <div class="narrow">
+      <h1>Archive</h1>
+      <p class="muted">Applications you archived. They're hidden from the sidebar but kept with everything in them; restore one to bring it back to the list.</p>
+      ${list.length ? `<input id="a-search" type="search" placeholder="Search archived applications…" value="${esc(archiveQuery)}" aria-label="Search archived applications">` : ''}
+      <div id="a-list" class="arch-list"></div>
+    </div>`;
+  const draw = () => {
+    const q = archiveQuery.toLowerCase();
+    const rows = list.filter(a => `${a.title} ${a.company}`.toLowerCase().includes(q));
+    $('#a-list').innerHTML = rows.map(a => `
+      <div class="arch-row">
+        <a class="arch-main" href="#/app/${a.id}">
+          <div class="t">${esc(a.title || 'Untitled position')}</div>
+          <div class="muted">${esc(a.company || '—')} · created ${ago(a.createdAt)}${a.archivedAt ? ` · archived ${ago(a.archivedAt)}` : ''}</div>
+        </a>
+        <span class="tag st-tag">${a.status}</span>
+        <button data-restore="${a.id}">Restore</button>
+        <button class="danger" data-del="${a.id}">Delete</button>
+      </div>`).join('')
+      || `<p class="muted">${list.length ? 'No matches.' : 'Nothing archived yet. Use the archive icon next to an application in the sidebar, or the Archive button inside it.'}</p>`;
+    $('#a-list').querySelectorAll('[data-restore]').forEach(b => (b.onclick = () => setArchived(b.dataset.restore, false)));
+    $('#a-list').querySelectorAll('[data-del]').forEach(b => (b.onclick = () => {
+      const a = store.getApp(b.dataset.del);
+      if (!a || !confirm(`Delete "${appLabel(a)}"? This can't be undone.`)) return;
+      store.deleteApp(a.id);
+      route();
+    }));
+  };
+  draw();
+  if ($('#a-search')) $('#a-search').oninput = e => { archiveQuery = e.target.value; draw(); };
+}
+
 // ---------- router ----------
 function route() {
   window.onresize = null;
@@ -2025,6 +2083,7 @@ function route() {
   else if (view === 'settings') viewSettings();
   else if (view === 'jobs') viewJobs();
   else if (view === 'watchlist') viewWatchlist();
+  else if (view === 'archive') viewArchive();
   else viewNew();
   migrationBanner();
 }
