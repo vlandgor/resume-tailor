@@ -58,6 +58,17 @@ You can edit the lines yourself in the left pane; the preview on the right updat
 - After tailoring, the app renders the result and estimates its page count. If it's over the limit, it automatically sends it back to the model to shorten (up to 2 rounds). **Fit to 2 pages** does the same on demand.
 - The browser estimate runs a bit short of real Word/Docs layout, so anything above ~1.85 estimated pages counts as too long. Do a quick check of the final PDF.
 
+## ATS check and positioning
+
+Tailoring now runs in steps: **read the job → tailor → ATS pass → fit to 2 pages**.
+
+1. **Job analysis**: the AI pulls 20–40 keywords an ATS or recruiter would search for (title, tools, duties, requirements), weights them (*must* vs *asset*), and marks each one against your base resume and career profile: **have**, **adjacent** (related real experience, framed in the posting's words) or **missing** (a real gap, never claimed).
+2. **Tailoring** follows that plan: the headline leads with the target title, the summary leads with the top requirements you meet, bullets are rewritten as evidence for this job in the employer's vocabulary, skills are reordered, the location line matches the work mode, and ATS-unfriendly symbols are removed. Job titles, dates and facts never change.
+3. **ATS pass**: the resume is scored in the browser (exact-term matching, the same every time). If terms you truly have are still missing, the model works them in once; a pass that lowers the score is thrown away.
+4. The **ATS check** panel above the editor shows the match %, the best score you can honestly reach, and the terms that were found, can still be added, are related-only, or are real gaps. It re-scores as you edit. Older applications get a *Run ATS check* button.
+
+The cover letter gets the same keyword plan and turns the most important gap into a "related experience" point.
+
 ## Daily use
 
 - **+ New application** → paste the job description → **Tailor resume** (optionally tick *Also write a cover letter*).
