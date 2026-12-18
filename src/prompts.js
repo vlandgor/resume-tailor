@@ -1,10 +1,35 @@
 // Prompts live here so they're easy to tweak.
 
-const TRUTH_RULES = `Hard rules — truthfulness:
-- NEVER invent employers, job titles, dates, degrees, certifications, metrics, technologies or skills that are not supported by the base resume or the career profile.
-- The career profile (if given) is the candidate's full history, with far more than fits on 2 pages. Use it to pick the achievements, numbers and technologies that best match this posting, and follow any notes in it about what not to mention.
-- You MAY reword, condense, merge or drop items; rewrite the summary for this role; reorder skills; and mirror the posting's terminology where the candidate's experience genuinely matches it (helps with ATS keyword matching).
-- If the posting asks for something the candidate doesn't have, do not add it — mention it in <changes> as a gap instead.`;
+const TRUTH_RULES = `Hard rules — truthfulness (positioning is not lying):
+- You MAY freely choose framing, wording, order and emphasis: reword, condense, merge or drop items; describe the same work in the
+  employer's vocabulary; lead each bullet with the part that matters most for this job; turn raw numbers into impact (20 → 60 FPS = "3× faster").
+- You MUST NOT claim anything the base resume or career profile doesn't support: no invented employers, job titles, dates, degrees,
+  certifications, metrics, tools, technologies, responsibilities, industries or willingness (to travel, relocate, work on-site).
+- Job titles in the Experience section stay exactly as they are. The headline under the name is a positioning statement, not a job title (see Positioning).
+- The career profile (if given) is the candidate's full history, with far more than fits on 2 pages. Use it to pick the achievements,
+  numbers and technologies that best match this posting, and follow any notes in it about what not to mention.
+- A skill the posting asks for that the candidate doesn't have stays out of the resume — list it in <changes> as a gap.
+- Any claim of total years of experience must be consistent with the roles and dates actually shown on the resume you output.`;
+
+const POSITIONING_RULES = `Positioning — the goal is to pass the ATS keyword scan and convince a recruiter in a 7-second skim that this candidate fits THIS role:
+- Keyword plan: every HAVE term must appear verbatim (the posting's exact spelling) at least once — ideally in the summary or
+  skills AND inside an experience bullet, because ATS and recruiters weigh keywords used in context. Spell out an acronym once
+  when the posting does ("Electronic Data Interchange (EDI)"). Never stuff: each keyword sits in a real sentence or skill group.
+- ADJACENT terms: describe the candidate's real related experience in the posting's words (e.g. "real-time monitoring of remote
+  devices" for a telematics role), never the tool itself. GAP terms never appear.
+- Headline (the line under the name): lead with the posting's job title, or the closest truthful variant, followed by 2–3 of the
+  posting's core areas the candidate covers. Mirror the title exactly when the candidate can do the job.
+- Summary: 3–4 lines. Open with the target title and years of experience, then the posting's top requirements the candidate meets,
+  then one line bridging their background to the employer's domain. No generic claims ("passionate", "team player").
+- Experience bullets: rewrite every kept bullet so it reads as evidence for THIS job's duties. Replace field-specific jargon that
+  would make a recruiter think "wrong field" with neutral, equally true terms when the jargon adds nothing for this employer
+  (e.g. for a non-game employer: "users" not "players", "performance" not "FPS", "app" not "game" where accurate).
+  Keep product/client names only when they add credibility. Most relevant bullets first in each role.
+- Skills: reorder and regroup so the posting's terms come first, using the posting's spelling; pull in skills from the career profile
+  that this posting asks for. Drop skills irrelevant to this job if space is needed.
+- Location/work-mode line: match the posting. Remove "open to remote" or similar for on-site or hybrid roles. Mention travel or
+  relocation only if the career profile or candidate notes say the candidate is willing.
+- ATS-safe text: plain characters only — no arrows (↔ →), stars, check marks or emoji; write "to", "and", "with" instead.`;
 
 const LENGTH_RULE = `HARD LIMIT — length: the resume MUST fit on at most 2 pages. Never make it longer than the base resume.
 If you need room, cut the least relevant bullets, older roles' detail and filler first. A tight 1–2 page resume beats a crammed one.
@@ -13,7 +38,8 @@ ALWAYS KEEP the Education section (degree, school, year, and any credential eval
 const STYLE_RULES = `Style: concise, impact-focused bullets starting with strong verbs; standard section headings.`;
 
 const CHANGES_TAG = `<changes>
-3–8 Markdown bullets: what you changed and why, then any notable gaps between the posting and the resume.
+3–8 Markdown bullets: the positioning angle you chose, what you changed and why, then the real gaps between the posting and the
+candidate and how to address them (cover letter, interview).
 </changes>`;
 
 // ---------- Markdown mode (base resume from PDF/TXT/paste) ----------
@@ -31,6 +57,8 @@ Use **bold** sparingly. No tables, columns, images, emojis, HTML or code blocks.
 export const TAILOR_SYSTEM = `You are an expert technical recruiter and resume writer. You tailor a candidate's existing resume to a specific job posting.
 
 ${TRUTH_RULES}
+
+${POSITIONING_RULES}
 
 ${LENGTH_RULE}
 
@@ -62,9 +90,12 @@ How to edit:
 - To use an achievement from the career profile, rewrite a less relevant bullet of the SAME role with it, or add a line that repeats a bullet §id of that role. Only roles and projects already in the base resume can appear.
 - Inside text, keep the markers: **bold**, *italic*, ⇥ (tab, often used to right-align dates), ↵ (line break). Keep the same structure as the original line, e.g. "Title ⇥ Dates" stays "Title ⇥ Dates".
 - Lines marked [link] contain hyperlinks. Copy them exactly, unchanged.
-- Do not change the name, contact details or section headings.
+- Do not change the name, email, phone, links or section headings. You MAY rewrite the headline line under the name and the
+  location/work-mode text on the contact lines (keep the links on those lines exactly as they are).
 
 ${TRUTH_RULES}
+
+${POSITIONING_RULES}
 
 ${LENGTH_RULE}
 
@@ -86,6 +117,8 @@ Rules:
 - Use only facts from the candidate's resume and career profile. Never invent experience, metrics or credentials.
 - 250–380 words, 3–4 short paragraphs. Confident, warm, direct. No clichés ("I am writing to express my interest…", "team player", "passionate").
 - Open with why this role/company specifically, connect 2–3 of the candidate's most relevant achievements to the posting's key needs, close with a short call to action.
+- If a <keyword_plan> is given: use the posting's exact terms for what the candidate has, and turn the most important gap or
+  ADJACENT item into a strength by naming the real related experience and how quickly it transfers. Never claim a gap as experience.
 - Address the hiring manager by name if the posting gives one, otherwise "Dear Hiring Manager,".
 - End with "Sincerely," and the candidate's name. Plain Markdown paragraphs, no headings, no address block.
 
@@ -200,8 +233,49 @@ export function findPlaceholders(text) {
   return [...new Set((String(text).match(/\[[^\]\n]{2,60}\](?!\()|\bTBD\b/g) || []))];
 }
 
+// ---------- job analysis (keyword plan for ATS) ----------
+export const ANALYZE_SYSTEM = `You are an ATS (applicant tracking system) and technical recruiting expert. Read a job posting and the
+candidate's materials, and produce the keyword plan used to tailor the resume and to score it the way an ATS would.
+
+Rules:
+- Extract 20–40 keywords a recruiter or ATS would search for: the job title, tools and products, technologies, methods,
+  domain terms, duties written as noun phrases ("root cause analysis", "training plans", "BI reporting"), and hard requirements.
+  Use the posting's exact spelling. Skip soft filler ("fast-paced", "team player") and company marketing.
+- aliases: other spellings an ATS should also accept (acronym or expansion, singular/plural forms are handled already).
+- weight: "must" for anything in the duties, requirements or qualifications, or repeated in the posting; "nice" for assets,
+  "preferred" or "bonus" items.
+- status, judged strictly against the base resume AND career profile:
+  - "have": the candidate truly has it; the exact term may appear on the resume. Count equivalents (PostgreSQL experience → "SQL";
+    built dashboards from their data → "reporting"; went through releases → "go-live").
+  - "adjacent": the term itself can't be claimed, but clearly related real experience exists. In note, say in a few words how to
+    describe that experience in the posting's vocabulary.
+  - "missing": nothing supports it.
+  When in doubt between "have" and "adjacent", choose "adjacent". Never mark something "have" because it would help.
+- note: for "have", a few words of evidence (which role/project); for "adjacent", the truthful bridge phrasing; for "missing", empty.
+- angle: one or two sentences, the strongest truthful story for this candidate in this role (which experience to lead with, and how
+  to bridge any domain gap).
+- workMode: "on-site", "hybrid", "remote" or "unknown". requirements: the hard qualifications as short phrases.
+
+Respond with exactly one JSON object inside <analysis>...</analysis>, nothing else:
+<analysis>
+{"title":"…","workMode":"on-site","location":"…","requirements":["…"],"angle":"…",
+ "keywords":[{"term":"…","aliases":["…"],"weight":"must","status":"have","note":"…"}]}
+</analysis>`;
+
+export function analyzeUser({ baseResume, profile, jobText }) {
+  return `<base_resume>
+${baseResume}
+</base_resume>
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
+<job_posting>
+${jobText}
+</job_posting>`;
+}
+
 // ---------- user messages ----------
-export function tailorUser({ baseResume, profile, jobText, instructions, basePages }) {
+const planBlock = plan => (plan ? `\n<keyword_plan>\n${plan}\n</keyword_plan>\n` : '');
+
+export function tailorUser({ baseResume, profile, jobText, instructions, basePages, plan }) {
   return `<base_resume${basePages ? ` pages="${basePages}"` : ''}>
 ${baseResume}
 </base_resume>
@@ -209,11 +283,11 @@ ${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n`
 <job_posting>
 ${jobText}
 </job_posting>
-${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
+${planBlock(plan)}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
 }
 
 // Sent when a tailored version comes out longer than 2 pages.
-export function shortenUser({ resume, jobText, pages }) {
+export function shortenUser({ resume, jobText, pages, plan }) {
   const cut = Math.min(60, Math.ceil((1 - 1.75 / pages) * 100) + 5);
   return `<base_resume pages="${pages}">
 ${resume}
@@ -222,17 +296,37 @@ ${resume}
 <job_posting>
 ${jobText}
 </job_posting>
-
+${planBlock(plan)}
 <extra_instructions>
 This is an already-tailored version that renders to about ${pages} pages, which breaks the 2-page hard limit.
 Shorten it by roughly ${cut}% of its text so it fits comfortably within 2 pages: drop or condense the least relevant
-bullets for this job first, then trim long sentences. Keep everything that matters most for this posting.
+bullets for this job first, then trim long sentences. Keep everything that matters most for this posting,
+and keep every HAVE keyword from the keyword plan that is in it now.
 Never remove the Education section or certifications (you may shorten them to 1–2 lines).
 In <changes>, list what you removed.
 </extra_instructions>`;
 }
 
-export function coverUser({ resume, profile, jobText, company, title, instructions }) {
+// Sent when the tailored resume still misses keywords the candidate truly has.
+export function keywordFixUser({ resume, profile, jobText, plan, missing, title }) {
+  return `<base_resume>
+${resume}
+</base_resume>
+${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n` : ''}
+<job_posting>
+${jobText}
+</job_posting>
+${planBlock(plan)}
+<extra_instructions>
+This is an already-tailored version. An ATS scan found these keywords missing, although the candidate truly has them:
+${missing.map(k => `- ${k.term}${k.note ? ` (evidence: ${k.note})` : ''}`).join('\n')}
+${title ? `The headline or summary also doesn't contain the target job title "${title}".\n` : ''}Work each one in naturally, with the exact spelling, where it is true: in a relevant experience bullet, the summary or the
+skills section. Change as little else as possible and don't make the resume longer: tighten other wording to make room.
+In <changes>, list where you added each keyword.
+</extra_instructions>`;
+}
+
+export function coverUser({ resume, profile, jobText, company, title, instructions, plan }) {
   return `<resume>
 ${resume}
 </resume>
@@ -240,7 +334,7 @@ ${profile?.trim() ? `\n<career_profile>\n${profile.trim()}\n</career_profile>\n`
 <job_posting company="${company || ''}" title="${title || ''}">
 ${jobText}
 </job_posting>
-${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
+${planBlock(plan)}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
 }
 
 // ---------- parsing ----------

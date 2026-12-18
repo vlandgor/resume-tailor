@@ -11,6 +11,7 @@ import { parseTemplate, buildDocx, toB64, fromB64, linesToPlain, protectLinks } 
 import { renderDocx, measureDocxPages, measureMdPages, printDocx } from './preview.js';
 import { canListen, canSpeak, createDictation, speak, stopSpeaking } from './voice.js';
 import { lineDiff, withContext } from './diff.js';
+import { parseAnalysis, planText, scoreResume } from './ats.js';
 import { watch, makeMatcher, hasFilters, DEFAULT_FILTERS, BOARD_LABEL, boardUrl } from './watch.js';
 
 const $ = s => document.querySelector(s);
@@ -48,17 +49,44 @@ async function measure(a) {
 const resumeAsText = a => (a.mode === 'docx' ? linesToPlain(a.lines) : a.resumeMd);
 
 // ---------- AI actions ----------
-async function tailor(id, { provider, model, instructions = '' }, onStep = () => {}) {
+// Step 1 of tailoring: read the posting into a keyword plan (what an ATS will scan for, and what the candidate truly has).
+async function analyzeJob(id, { provider, model }) {
   const a = store.getApp(id);
   const base = store.getBaseResume();
+  const raw = await complete({
+    provider, model, settings: store.getSettings(),
+    system: prompts.ANALYZE_SYSTEM,
+    user: prompts.analyzeUser({ baseResume: base.text, profile: store.getCareerProfile(), jobText: a.jobText }),
+  });
+  return store.patchApp(id, { analysis: parseAnalysis(raw) });
+}
+
+const parseFor = (a, raw) => {
+  if (a.mode === 'docx') {
+    const out = prompts.parseTailorLines(raw);
+    return { text: out.lines ? protectLinks(out.lines, a.lines) : '', changes: out.changes };
+  }
+  const out = prompts.parseTailor(raw);
+  return { text: out.resumeMd, changes: out.changes };
+};
+const textField = (a, text) => (a.mode === 'docx' ? { lines: text } : { resumeMd: text });
+const atsOf = a => scoreResume(resumeAsText(a), a.analysis);
+
+async function tailor(id, { provider, model, instructions = '' }, onStep = () => {}) {
+  const a0 = store.getApp(id);
+  const base = store.getBaseResume();
   if (!base.text.trim()) throw new Error('Add your base resume first (sidebar → Base resume).');
-  if (!a.jobText.trim()) throw new Error('This application has no job description.');
+  if (!a0.jobText.trim()) throw new Error('This application has no job description.');
   const docx = base.mode === 'docx' && store.getTemplate(base.templateId);
 
+  onStep('Reading the job…');
+  const { analysis } = await analyzeJob(id, { provider, model });
+
+  onStep('Tailoring…');
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: docx ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
-    user: prompts.tailorUser({ baseResume: docx ? base.lines : base.text, profile: store.getCareerProfile(), jobText: a.jobText, instructions, basePages: base.pages }),
+    user: prompts.tailorUser({ baseResume: docx ? base.lines : base.text, profile: store.getCareerProfile(), jobText: a0.jobText, instructions, basePages: base.pages, plan: planText(analysis) }),
   });
 
   let fields;
@@ -76,9 +104,34 @@ async function tailor(id, { provider, model, instructions = '' }, onStep = () =>
   store.saveApp({
     ...fresh, ...fields,
     resumeModel: `${provider}/${model}`,
-    company: fresh.company || fields.company, title: fresh.title || fields.title,
+    company: fresh.company || fields.company, title: fresh.title || fields.title || analysis.title,
   });
+  await fixKeywords(id, { provider, model }, onStep);
   return enforceLength(id, { provider, model }, onStep);
+}
+
+// ATS pass: if keywords the candidate truly has are still missing, ask the model to work them in (one round).
+async function fixKeywords(id, { provider, model }, onStep = () => {}) {
+  const a = store.getApp(id);
+  const ats = atsOf(a);
+  if (!ats || (!ats.addable.length && !ats.missingTitle)) return a;
+  onStep(`Adding ${ats.addable.length || 1} missing keyword${ats.addable.length > 1 ? 's' : ''}…`);
+  const raw = await complete({
+    provider, model, settings: store.getSettings(),
+    system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
+    user: prompts.keywordFixUser({
+      resume: a.mode === 'docx' ? a.lines : a.resumeMd, profile: store.getCareerProfile(), jobText: a.jobText,
+      plan: planText(a.analysis), missing: ats.addable, title: ats.missingTitle,
+    }),
+  });
+  const out = parseFor(a, raw);
+  if (!out.text) return a; // keep the version we have rather than failing the whole run
+  const after = scoreResume(a.mode === 'docx' ? linesToPlain(out.text) : out.text, a.analysis);
+  if (after.score < ats.score) return a; // never accept a pass that made coverage worse
+  return store.patchApp(id, {
+    ...textField(a, out.text),
+    changes: `${a.changes}${out.changes ? `\n\n**ATS keywords added:**\n\n${out.changes}` : ''}`,
+  });
 }
 
 // The 2-page hard rule: measure the rendered result; if it's too long, ask the model to cut (up to 2 rounds).
@@ -97,13 +150,12 @@ async function enforceLength(id, { provider, model }, onStep = () => {}) {
     const raw = await complete({
       provider, model, settings: store.getSettings(),
       system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
-      user: prompts.shortenUser({ resume: a.mode === 'docx' ? a.lines : a.resumeMd, jobText: a.jobText, pages: pages.toFixed(1) }),
+      user: prompts.shortenUser({ resume: a.mode === 'docx' ? a.lines : a.resumeMd, jobText: a.jobText, pages: pages.toFixed(1), plan: a.analysis ? planText(a.analysis) : '' }),
     });
-    const out = a.mode === 'docx' ? prompts.parseTailorLines(raw) : prompts.parseTailor(raw);
-    const text = a.mode === 'docx' ? protectLinks(out.lines, a.lines) : out.resumeMd;
-    if (!text) throw new Error('The model returned an unusable response while shortening.');
+    const out = parseFor(a, raw);
+    if (!out.text) throw new Error('The model returned an unusable response while shortening.');
     store.patchApp(id, {
-      ...(a.mode === 'docx' ? { lines: text } : { resumeMd: text }),
+      ...textField(a, out.text),
       changes: `${a.changes}${out.changes ? `\n\n**Shortened to fit 2 pages:**\n\n${out.changes}` : ''}`,
     });
   }
@@ -116,7 +168,7 @@ async function writeCover(id, { provider, model, instructions = '' }) {
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: prompts.COVER_SYSTEM,
-    user: prompts.coverUser({ resume, profile: store.getCareerProfile(), jobText: a.jobText, company: a.company, title: a.title, instructions }),
+    user: prompts.coverUser({ resume, profile: store.getCareerProfile(), jobText: a.jobText, company: a.company, title: a.title, instructions, plan: a.analysis ? planText(a.analysis) : '' }),
   });
   return store.patchApp(id, { coverMd: prompts.parseCover(raw), coverModel: `${provider}/${model}` });
 }
@@ -512,6 +564,7 @@ function renderResumeTab(a, patch) {
         <button id="dl-pdf" class="primary" title="${googlePdfConfigured ? 'Made by Google Docs from your DOCX' : 'Opens the print window: choose Save as PDF'}">Save as PDF</button>
       </div>
     </div>
+    <div id="atsSlot">${atsPanel(a)}</div>
     ${a.changes ? `<details class="changes"><summary>What was changed</summary>${safeMd(a.changes)}</details>` : ''}
     <p class="meta-line">${a.resumeModel ? `Generated with ${esc(a.resumeModel)} · ` : ''}${isDocx
       ? 'Your own DOCX styling is kept. Edit text after "|" on the left; delete a line to remove it, or duplicate a line to add one with the same formatting. Edits save automatically.'
@@ -545,8 +598,24 @@ function renderResumeTab(a, patch) {
       $('#pagesSlot').innerHTML = pagesBadge(pages);
       $('#g-fit').hidden = pages <= PAGE_LIMIT;
     } catch { /* preview shows the error */ }
+    refreshAts();
+  };
+  const refreshAts = () => {
+    const open = $('#atsSlot details')?.open;
+    $('#atsSlot').innerHTML = atsPanel(store.getApp(a.id));
+    if (open != null && $('#atsSlot details')) $('#atsSlot details').open = open;
+    bindAts();
+  };
+  const bindAts = () => {
+    $('#ats-fix')?.addEventListener('click', e => {
+      e.preventDefault(); // the button sits in <summary>; don't toggle the panel
+      const btn = e.currentTarget;
+      runAction(btn, getModel, 'Adding keywords…', async m => { await fixKeywords(a.id, m, stepper(btn)); await enforceLength(a.id, m, stepper(btn)); });
+    });
+    $('#ats-run')?.addEventListener('click', e => runAction(e.currentTarget, getModel, 'Reading the job…', m => analyzeJob(a.id, m)));
   };
   render();
+  bindAts();
   if (isDocx) initViewToggle(render);
   initPaneToggle(isDocx ? render : null);
   window.onresize = () => fitPreview(pv);
@@ -594,6 +663,33 @@ function renderResumeTab(a, patch) {
     const btn = e.currentTarget;
     runAction(btn, getModel, 'Shortening…', m => enforceLength(a.id, m, stepper(btn)));
   };
+}
+
+// ATS check panel: keyword coverage of the current resume text (recomputed on every edit, no AI call).
+function atsPanel(a) {
+  if (!a.analysis) {
+    return `<div class="ats"><div class="ats-head"><b>ATS check</b><span class="muted">Not run for this version.</span>
+      <button id="ats-run" class="sm">Run ATS check</button></div></div>`;
+  }
+  const r = atsOf(a);
+  if (!r) return '';
+  const lvl = r.score >= 75 ? 'ok' : r.score >= 55 ? 'mid' : 'bad';
+  const chip = (k, cls) => `<span class="kw ${cls}" title="${esc(k.note || '')}">${esc(k.term)}${k.weight === 'must' ? '' : ' <i>asset</i>'}</span>`;
+  const adj = r.gaps.filter(k => k.status === 'adjacent'), miss = r.gaps.filter(k => k.status !== 'adjacent');
+  return `<details class="ats" ${r.addable.length || r.missingTitle ? 'open' : ''}>
+    <summary class="ats-head"><b>ATS check</b>
+      <span class="ats-score ${lvl}">${r.score}% keyword match</span>
+      <span class="muted">best honest score ≈ ${r.ceiling}% · ${r.matched.length}/${a.analysis.keywords.length} terms</span>
+      ${r.addable.length || r.missingTitle ? '<button id="ats-fix" class="sm primary">Add missing keywords</button>' : ''}
+    </summary>
+    ${r.missingTitle ? `<p class="ats-warn">The target title <b>${esc(r.missingTitle)}</b> isn't in the resume. Put it in the headline or summary.</p>` : ''}
+    ${r.warnings.map(w => `<p class="ats-warn">${esc(w)}</p>`).join('')}
+    ${r.addable.length ? `<div class="ats-row"><span class="ats-lbl">You have these, but they're missing</span>${r.addable.map(k => chip(k, 'add')).join('')}</div>` : ''}
+    <div class="ats-row"><span class="ats-lbl">Found</span>${r.matched.map(k => chip(k, 'hit')).join('') || '<span class="muted">none</span>'}</div>
+    ${adj.length ? `<div class="ats-row"><span class="ats-lbl">Related experience, not the exact term</span>${adj.map(k => chip(k, 'adj')).join('')}</div>` : ''}
+    ${miss.length ? `<div class="ats-row"><span class="ats-lbl">Real gaps: cover them in the letter or interview</span>${miss.map(k => chip(k, 'gap')).join('')}</div>` : ''}
+    ${a.analysis.angle ? `<p class="muted ats-angle"><b>Angle:</b> ${esc(a.analysis.angle)}</p>` : ''}
+  </details>`;
 }
 
 function renderCoverTab(a, patch) {
