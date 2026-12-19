@@ -460,15 +460,12 @@ function viewNew() {
     if (!jobText) return toast('Add the job description, or at least the position and company', true);
     if (!confirmDuplicate(findDuplicates(dupFields()))) return;
 
-    busy(btn, true, 'Checking fit…');
     const a = store.createApp({
       jobUrl: $('#n-url').value.trim(), jobText, title, company,
     });
     try {
-      await analyzeJob(a.id, m);
-    } catch (err) {
-      toast(err.message, true); // the draft is kept so nothing pasted is lost
-    }
+      await withProgress(btn, 'Checking fit…', () => analyzeJob(a.id, m));
+    } catch { /* shown in the panel; the draft is kept so nothing pasted is lost */ }
     location.hash = `#/app/${a.id}`;
   };
 }
@@ -513,10 +510,10 @@ function renderFitPanel(a) {
   $('#g-skip').onclick = () => setArchived(a.id, true);
   $('#g-go').onclick = e => {
     const btn = e.currentTarget, cover = $('#g-cover').checked, email = $('#g-email').checked;
-    runAction(btn, getModel, 'Tailoring…', async m => {
-      await tailor(a.id, { ...m, instructions: $('#g-instr').value.trim() }, stepper(btn));
-      if (cover) { stepper(btn)('Writing cover letter…'); await writeCover(a.id, m); }
-      if (email) { stepper(btn)('Writing email…'); await writeEmail(a.id, m); location.hash = `#/app/${a.id}/email`; }
+    runAction(btn, getModel, 'Tailoring…', async (m, onStep) => {
+      await tailor(a.id, { ...m, instructions: $('#g-instr').value.trim() }, onStep);
+      if (cover) { onStep('Writing cover letter…'); await writeCover(a.id, m); }
+      if (email) { onStep('Writing email…'); await writeEmail(a.id, m); location.hash = `#/app/${a.id}/email`; }
     });
   };
 }
@@ -587,17 +584,17 @@ function genPanel(title, hint, placeholder, label, onGo) {
   $('#g-go').onclick = e => onGo(e.currentTarget, getModel, $('#g-instr').value.trim());
 }
 
+// fn(model, onStep): onStep("Step…") updates the button and the progress panel. Errors show in the panel.
 async function runAction(btn, getModel, label, fn) {
   let m;
   try { m = getModel(); } catch (err) { return toast(err.message, true); }
-  busy(btn, true, label);
-  try { await fn(m); route(); } catch (err) { toast(err.message, true); busy(btn, false); }
+  try { await withProgress(btn, label, onStep => fn(m, onStep)); route(); } catch { /* shown in the panel */ }
 }
 
 function renderResumeTab(a, patch) {
   const hasResume = a.mode === 'docx' ? !!a.lines : !!a.resumeMd;
   const go = (btn, getModel, instructions) =>
-    runAction(btn, getModel, 'Tailoring…', m => tailor(a.id, { ...m, instructions }, stepper(btn)));
+    runAction(btn, getModel, 'Tailoring…', (m, onStep) => tailor(a.id, { ...m, instructions }, onStep));
 
   if (!hasResume) {
     if (a.analysis?.keywords?.length) return renderFitPanel(a);
@@ -677,7 +674,7 @@ function renderResumeTab(a, patch) {
     $('#ats-fix')?.addEventListener('click', e => {
       e.preventDefault(); // the button sits in <summary>; don't toggle the panel
       const btn = e.currentTarget;
-      runAction(btn, getModel, 'Adding keywords…', async m => { await fixKeywords(a.id, m, stepper(btn)); await enforceLength(a.id, m, stepper(btn)); });
+      runAction(btn, getModel, 'Adding keywords…', async (m, onStep) => { await fixKeywords(a.id, m, onStep); await enforceLength(a.id, m, onStep); });
     });
     $('#ats-run')?.addEventListener('click', e => runAction(e.currentTarget, getModel, 'Reading the job…', m => analyzeJob(a.id, m)));
   };
@@ -728,7 +725,7 @@ function renderResumeTab(a, patch) {
   };
   $('#g-fit').onclick = e => {
     const btn = e.currentTarget;
-    runAction(btn, getModel, 'Shortening…', m => enforceLength(a.id, m, stepper(btn)));
+    runAction(btn, getModel, 'Shortening…', (m, onStep) => enforceLength(a.id, m, onStep));
   };
 }
 
@@ -1073,9 +1070,8 @@ function renderMessagesTab(a, patch) {
   const runDraft = async btn => {
     let m;
     try { m = getModel(); } catch (err) { return toast(err.message, true); }
-    busy(btn, true, 'Drafting…');
-    try { await draftReply(a.id, { ...m, instructions: $('#m-instr').value.trim() }); route(); }
-    catch (err) { toast(err.message, true); busy(btn, false); }
+    try { await withProgress(btn, 'Drafting reply…', () => draftReply(a.id, { ...m, instructions: $('#m-instr').value.trim() })); route(); }
+    catch { /* shown in the panel */ }
   };
 
   $('#m-add').onclick = async e => {
@@ -1116,47 +1112,85 @@ function renderMessagesTab(a, patch) {
   }));
 }
 
-// Floating step-by-step progress panel. steps: [{ id, label }]. Returns { step(id), done(msg), fail(msg, retry) }.
-function progressPanel(title, steps) {
+// Floating step-by-step progress panel (bottom right), with a running timer.
+// steps: [{ id, label }] known up front (determinate bar), or [] with step(label) adding steps as they happen
+// (for AI actions whose steps depend on the result, e.g. an extra shortening round): the bar is then indeterminate.
+// Returns { step(id or label), done(msg), fail(msg, fallback) }.
+function progressPanel(title, steps = [], { doneTitle = 'Done', failTitle = 'Something went wrong' } = {}) {
   const el = $('#progress');
-  const state = Object.fromEntries(steps.map(s => [s.id, 'pending']));
+  const open = !steps.length;
+  steps = steps.map(s => ({ ...s, st: 'pending' }));
   const icon = { pending: '○', active: '<span class="spinner" style="width:11px;height:11px;display:inline-block"></span>', done: '✓', failed: '✕' };
+  const started = Date.now();
+  const secs = () => Math.round((Date.now() - started) / 1000);
   let head = title, msg = '', kind = '', extra = null;
   const render = () => {
-    const n = steps.filter(s => state[s.id] === 'done').length;
-    const active = steps.some(s => state[s.id] === 'active') ? 0.5 : 0;
-    const pct = kind === 'ok' ? 100 : Math.round(((n + active) / steps.length) * 100);
-    el.className = kind;
-    el.innerHTML = `<div class="p-head">${esc(head)}<button class="p-x" aria-label="Close">×</button></div>
-      <div class="p-bar"><i style="width:${pct}%"></i></div>
-      <ol>${steps.map(s => `<li class="${state[s.id]}"><span class="dot">${icon[state[s.id]]}</span>${esc(s.label)}</li>`).join('')}</ol>
+    if (el._owner !== token) return; // a newer task took over the panel
+    const n = steps.filter(s => s.st === 'done').length;
+    const active = steps.some(s => s.st === 'active') ? 0.5 : 0;
+    const pct = kind ? 100 : Math.round(((n + active) / Math.max(1, steps.length)) * 100);
+    const rows = steps.length ? steps : [{ label: title.replace(/…$/, ''), st: kind === 'fail' ? 'failed' : kind ? 'done' : 'active' }];
+    el.className = `${kind}${open && !kind ? ' open' : ''}`;
+    el.innerHTML = `<div class="p-head">${esc(head)}<span class="p-time">${secs()} s</span><button class="p-x" aria-label="Close">×</button></div>
+      <div class="p-bar"><i style="width:${open && !kind ? 35 : pct}%"></i></div>
+      <ol>${rows.map(s => `<li class="${s.st}"><span class="dot">${icon[s.st]}</span>${esc(s.label)}</li>`).join('')}</ol>
       ${msg ? `<p class="p-msg">${esc(msg)}${extra ? `<button id="p-extra">${esc(extra.label)}</button>` : ''}</p>` : ''}`;
     el.querySelector('.p-x').onclick = () => { el.hidden = true; };
     if (extra) $('#p-extra').onclick = () => { el.hidden = true; extra.run(); };
   };
+  const token = {};
+  el._owner = token;
   clearTimeout(el._hide);
+  clearInterval(el._tick);
+  el._tick = setInterval(render, 1000);
+  const stop = () => { if (el._owner === token) clearInterval(el._tick); };
   el.hidden = false;
   render();
   return {
     step(id) {
-      for (const s of steps) {
-        if (s.id === id) { state[s.id] = 'active'; break; }
-        if (state[s.id] !== 'done') state[s.id] = 'done';
+      if (open) {
+        const label = String(id).replace(/…$/, '');
+        const cur = steps.find(s => s.st === 'active');
+        if (cur?.label === label) return render();
+        if (cur) cur.st = 'done';
+        steps.push({ id: label, label, st: 'active' });
+      } else {
+        for (const s of steps) {
+          if (s.id === id) { s.st = 'active'; break; }
+          s.st = 'done';
+        }
       }
       render();
     },
     done(text) {
-      for (const s of steps) state[s.id] = 'done';
-      kind = 'ok'; head = 'PDF saved'; msg = text;
-      render();
-      el._hide = setTimeout(() => { el.hidden = true; }, 6000);
+      for (const s of steps) s.st = 'done';
+      kind = 'ok'; head = doneTitle; msg = text ?? '';
+      render(); stop();
+      if (el._owner === token) el._hide = setTimeout(() => { el.hidden = true; }, 6000);
     },
     fail(text, fallback) {
-      for (const s of steps) if (state[s.id] === 'active') state[s.id] = 'failed';
-      kind = 'fail'; head = 'PDF failed'; msg = text; extra = fallback;
-      render();
+      for (const s of steps) if (s.st === 'active') s.st = 'failed';
+      kind = 'fail'; head = failTitle; msg = text; extra = fallback;
+      render(); stop();
     },
   };
+}
+
+// Runs a long task with the progress panel and a busy button. fn(onStep) reports steps ("Tailoring…").
+// On success the button is left busy (callers usually re-render); on failure it's reset and the error rethrown.
+async function withProgress(btn, title, fn) {
+  const p = progressPanel(title, [], { doneTitle: `${title.replace(/…$/, '')}: done`, failTitle: `${title.replace(/…$/, '')}: failed` });
+  if (btn) busy(btn, true, title);
+  const onStep = text => { if (btn?.isConnected) stepper(btn)(text); p.step(text); };
+  try {
+    const out = await fn(onStep);
+    p.done();
+    return out;
+  } catch (err) {
+    p.fail(err.message);
+    if (btn?.isConnected) busy(btn, false);
+    throw err;
+  }
 }
 
 // Save as PDF through Google Drive (Google Docs renders the DOCX). The token request must start in the click.
@@ -1170,7 +1204,7 @@ async function googlePdf(btn, kind, makeDocx, printFallback) {
     { id: 'upload', label: 'Uploading to Google Drive' },
     { id: 'export', label: 'Google Docs is making the PDF' },
     { id: 'save', label: 'Downloading the file' },
-  ]);
+  ], { doneTitle: 'PDF saved', failTitle: 'PDF failed' });
   busy(btn, true, 'Making PDF…');
   try {
     p.step('auth');
@@ -1564,22 +1598,22 @@ function viewInterview() {
   async function merge(btn) {
     let m;
     try { m = getModel(); } catch (err) { return toast(err.message, true); }
-    busy(btn, true, 'Updating…');
     const upTo = iv.turns.length;
     const from = Math.max(0, iv.appliedUpTo - 1); // include the question that led to the first new answer
     try {
-      const base = store.getCareerProfile();
-      const raw = await complete({
-        ...m, settings: store.getSettings(), system: prompts.PROFILE_MERGE_SYSTEM,
-        user: prompts.profileMergeUser({ profile: base, turns: iv.turns.slice(from, upTo) }),
+      await withProgress(btn, 'Updating profile…', async () => {
+        const base = store.getCareerProfile();
+        const raw = await complete({
+          ...m, settings: store.getSettings(), system: prompts.PROFILE_MERGE_SYSTEM,
+          user: prompts.profileMergeUser({ profile: base, turns: iv.turns.slice(from, upTo) }),
       });
       const out = prompts.parseProfileMerge(raw);
       if (!out.profile) throw new Error('The model did not return the profile in the expected format. Try again or pick a stronger model.');
       iv = { ...store.getInterview(), pending: { profile: out.profile, changes: out.changes, upTo, base, model: `${m.provider}/${m.model}` } };
       store.saveInterview(iv);
-    } catch (err) {
-      if (alive) { toast(err.message, true); busy(btn, false); }
-      return;
+      });
+    } catch {
+      return; // shown in the panel
     }
     if (alive) { renderUpdate(); $('#iv-review').scrollIntoView({ block: 'start', behavior: 'smooth' }); }
   }

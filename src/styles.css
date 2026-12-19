@@ -589,3 +589,9 @@ summary.ats-head { cursor: pointer; }
 .ctag.stretch { background: var(--warn-soft); color: var(--warn); }
 .ctag.gap { background: var(--danger-soft); color: var(--danger); }
 .ctag-legend { font-size: 12px; margin: 6px 0; }
+
+/* progress panel: timer, and an indeterminate bar when the number of steps isn't known up front */
+#progress .p-time { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#progress .p-head .p-time + .p-x { margin-left: 0; }
+#progress.open .p-bar > i { animation: p-slide 1.4s ease-in-out infinite; transition: none; }
+@keyframes p-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
