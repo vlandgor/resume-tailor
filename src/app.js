@@ -49,16 +49,21 @@ async function measure(a) {
 const resumeAsText = a => (a.mode === 'docx' ? linesToPlain(a.lines) : a.resumeMd);
 
 // ---------- AI actions ----------
-// Step 1 of tailoring: read the posting into a keyword plan (what an ATS will scan for, and what the candidate truly has).
+// Step 1: read the posting into a fit score (go / no-go) and a keyword plan (what an ATS will scan for, and what the
+// candidate truly has). Tailoring reuses this analysis, so the decision and the tailoring see the same picture.
 async function analyzeJob(id, { provider, model }) {
   const a = store.getApp(id);
   const base = store.getBaseResume();
+  if (!base.text.trim()) throw new Error('Add your base resume first (sidebar → Base resume).');
+  if (!a.jobText.trim()) throw new Error('This application has no job description.');
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: prompts.ANALYZE_SYSTEM,
     user: prompts.analyzeUser({ baseResume: base.text, profile: store.getCareerProfile(), jobText: a.jobText }),
   });
-  return store.patchApp(id, { analysis: parseAnalysis(raw) });
+  const analysis = parseAnalysis(raw);
+  const cur = store.getApp(id);
+  return store.patchApp(id, { analysis, title: cur.title || analysis.title, company: cur.company || analysis.company });
 }
 
 const parseFor = (a, raw) => {
@@ -79,8 +84,11 @@ async function tailor(id, { provider, model, instructions = '' }, onStep = () =>
   if (!a0.jobText.trim()) throw new Error('This application has no job description.');
   const docx = base.mode === 'docx' && store.getTemplate(base.templateId);
 
-  onStep('Reading the job…');
-  const { analysis } = await analyzeJob(id, { provider, model });
+  let analysis = a0.analysis;
+  if (!analysis?.keywords?.length) {
+    onStep('Reading the job…');
+    ({ analysis } = await analyzeJob(id, { provider, model }));
+  }
 
   onStep('Tailoring…');
   const raw = await complete({
@@ -414,7 +422,7 @@ function viewNew() {
   const base = store.getBaseResume();
   main.innerHTML = `<div class="narrow">
     <h1>New application</h1>
-    <p class="muted">Paste the job description, pick a model, and tailor.</p>
+    <p class="muted">Paste the job description and check how well you fit. You decide whether to tailor after that.</p>
     ${base.text ? '' : '<div class="banner">You haven\'t added a base resume yet. <a href="#/resume">Add it first →</a></div>'}
     <div id="n-dup"></div>
     <label>Job description <span class="muted">(leave empty if there's no posting: then fill in Position and Company)</span></label>
@@ -425,14 +433,11 @@ function viewNew() {
       <div><label>Position <span class="muted">(optional — AI fills it in)</span></label><input id="n-title"></div>
       <div><label>Company <span class="muted">(optional)</span></label><input id="n-company"></div>
     </div>
-    <label>Extra instructions <span class="muted">(optional)</span></label>
-    <input id="n-instr" placeholder="e.g. emphasize multiplayer/networking work, keep it to one page">
     <label>Model</label>
     ${pickerHTML('n')}
     <div class="row" style="margin-top:20px; gap:16px">
-      <button id="n-go" class="primary">Tailor resume</button>
-      <label class="chk"><input type="checkbox" id="n-cover"> Also write a cover letter</label>
-      <label class="chk"><input type="checkbox" id="n-email"> Also write an application email</label>
+      <button id="n-go" class="primary">Check fit</button>
+      <span class="muted">Scores the job against your real experience (about 10–30 s).</span>
     </div>
   </div>`;
   const getModel = initPicker('n');
@@ -455,25 +460,74 @@ function viewNew() {
     if (!jobText) return toast('Add the job description, or at least the position and company', true);
     if (!confirmDuplicate(findDuplicates(dupFields()))) return;
 
-    busy(btn, true, 'Tailoring… (usually 20–90 s)');
+    busy(btn, true, 'Checking fit…');
     const a = store.createApp({
       jobUrl: $('#n-url').value.trim(), jobText, title, company,
     });
     try {
-      await tailor(a.id, { ...m, instructions: $('#n-instr').value.trim() }, stepper(btn));
-      if ($('#n-cover').checked) {
-        stepper(btn)('Writing cover letter…');
-        await writeCover(a.id, m);
-      }
-      if ($('#n-email').checked) {
-        stepper(btn)('Writing email…');
-        await writeEmail(a.id, m);
-      }
+      await analyzeJob(a.id, m);
     } catch (err) {
       toast(err.message, true); // the draft is kept so nothing pasted is lost
     }
-    location.hash = `#/app/${a.id}${$('#n-email').checked ? '/email' : ''}`;
+    location.hash = `#/app/${a.id}`;
   };
+}
+
+// Go / no-go card: the fit score from the analysis, the best keyword match the resume can honestly reach,
+// and the choice to tailor (optionally with a cover letter / email) or drop the application.
+const FIT_TARGET = 70;
+const fitLevel = s => (s >= 75 ? 'ok' : s >= 55 ? 'mid' : 'bad');
+
+function renderFitPanel(a) {
+  const f = a.analysis.fit;
+  const r = atsOf({ ...a, resumeMd: store.getBaseResume().text, mode: 'text' }); // the base resume, before tailoring
+  const ceiling = r?.ceiling ?? 0;
+  const li = xs => xs.map(x => `<li>${esc(x)}</li>`).join('');
+  $('#tabBody').innerHTML = `<div class="gen-panel fit">
+    <div class="fit-head">
+      ${f ? `<div class="fit-score ${fitLevel(f.score)}"><b>${f.score}</b><span>/100 fit</span></div>` : ''}
+      <div>
+        <h3 style="margin:0">${f ? esc(f.verdict || 'Fit check') : 'Job analysed'}</h3>
+        ${r ? `<p class="muted" style="margin:4px 0 0">Your base resume matches ${r.score}% of the ATS keywords now.
+          Best honest match after tailoring ≈ <b>${ceiling}%</b>.</p>` : ''}
+      </div>
+    </div>
+    ${ceiling < FIT_TARGET ? `<p class="ats-warn">Tailoring can't honestly reach ${FIT_TARGET}% for this posting: the rest would mean claiming experience you don't have.</p>` : ''}
+    ${f ? `<div class="grid2 fit-lists">
+      <div><span class="ats-lbl">Strengths</span><ul>${li(f.strengths) || '<li class="muted">—</li>'}</ul></div>
+      <div><span class="ats-lbl">Concerns</span><ul>${li(f.concerns) || '<li class="muted">none</li>'}</ul></div>
+    </div>` : ''}
+    ${a.analysis.angle ? `<p class="muted"><b>Angle:</b> ${esc(a.analysis.angle)}</p>` : ''}
+    <hr>
+    ${pickerHTML('g')}
+    <label>Extra instructions <span class="muted">(optional)</span></label>
+    <input id="g-instr" placeholder="e.g. emphasize multiplayer/networking work">
+    <div class="row" style="margin-top:16px; gap:16px; flex-wrap:wrap">
+      <button id="g-go" class="primary">Tailor resume</button>
+      <label class="chk"><input type="checkbox" id="g-cover"> Also write a cover letter</label>
+      <label class="chk"><input type="checkbox" id="g-email"> Also write an application email</label>
+      <button id="g-skip" style="margin-left:auto">Not applying (archive)</button>
+    </div>
+  </div>`;
+  const getModel = initPicker('g');
+  $('#g-skip').onclick = () => setArchived(a.id, true);
+  $('#g-go').onclick = e => {
+    const btn = e.currentTarget, cover = $('#g-cover').checked, email = $('#g-email').checked;
+    runAction(btn, getModel, 'Tailoring…', async m => {
+      await tailor(a.id, { ...m, instructions: $('#g-instr').value.trim() }, stepper(btn));
+      if (cover) { stepper(btn)('Writing cover letter…'); await writeCover(a.id, m); }
+      if (email) { stepper(btn)('Writing email…'); await writeEmail(a.id, m); location.hash = `#/app/${a.id}/email`; }
+    });
+  };
+}
+
+// "What was changed": the AI tags each bullet [rephrased] / [stretch] / [gap]; show those as coloured labels.
+const CHANGE_TAGS = { rephrased: 'Rephrased', stretch: 'Stretch', gap: 'Gap' };
+function changesHTML(md) {
+  const html = safeMd(md).replace(/\[(rephrased|stretch|gap)\]\s*/gi,
+    (_, t) => `<span class="ctag ${t.toLowerCase()}">${CHANGE_TAGS[t.toLowerCase()]}</span> `);
+  const n = (html.match(/class="ctag stretch"/g) || []).length;
+  return { html, stretches: n, tagged: html.includes('class="ctag') };
 }
 
 function viewApp(id, tab = 'resume') {
@@ -546,8 +600,18 @@ function renderResumeTab(a, patch) {
     runAction(btn, getModel, 'Tailoring…', m => tailor(a.id, { ...m, instructions }, stepper(btn)));
 
   if (!hasResume) {
-    return genPanel('Tailor the resume', 'Uses your base resume and this job posting.', 'e.g. keep it to one page', 'Tailor resume', go);
+    if (a.analysis?.keywords?.length) return renderFitPanel(a);
+    $('#tabBody').innerHTML = `<div class="gen-panel">
+      <h3 style="margin-top:0">Check your fit</h3>
+      <p class="muted">Scores this job against your real experience, so you can decide whether to tailor.</p>
+      ${pickerHTML('g')}
+      <div style="margin-top:16px"><button id="g-go" class="primary">Check fit</button></div>
+    </div>`;
+    const getModel = initPicker('g');
+    $('#g-go').onclick = e => runAction(e.currentTarget, getModel, 'Checking fit…', m => analyzeJob(a.id, m));
+    return;
   }
+  const ch = a.changes ? changesHTML(a.changes) : null;
 
   const isDocx = a.mode === 'docx';
   $('#tabBody').innerHTML = `
@@ -565,7 +629,10 @@ function renderResumeTab(a, patch) {
       </div>
     </div>
     <div id="atsSlot">${atsPanel(a)}</div>
-    ${a.changes ? `<details class="changes"><summary>What was changed</summary>${safeMd(a.changes)}</details>` : ''}
+    ${ch ? `<details class="changes" ${ch.stretches ? 'open' : ''}><summary>What was changed${ch.stretches
+      ? ` <span class="ctag stretch">${ch.stretches} stretch${ch.stretches > 1 ? 'es' : ''} to review</span>` : ''}</summary>
+      ${ch.tagged ? '<p class="muted ctag-legend"><span class="ctag rephrased">Rephrased</span> same experience, posting\'s words · <span class="ctag stretch">Stretch</span> beyond your resume\'s wording: be ready to defend it, or delete it · <span class="ctag gap">Gap</span> not claimed</p>' : ''}
+      ${ch.html}</details>` : ''}
     <p class="meta-line">${a.resumeModel ? `Generated with ${esc(a.resumeModel)} · ` : ''}${isDocx
       ? 'Your own DOCX styling is kept. Edit text after "|" on the left; delete a line to remove it, or duplicate a line to add one with the same formatting. Edits save automatically.'
       : 'Edit the text and check the preview. Edits save automatically.'}</p>
@@ -678,10 +745,12 @@ function atsPanel(a) {
   const adj = r.gaps.filter(k => k.status === 'adjacent'), miss = r.gaps.filter(k => k.status !== 'adjacent');
   return `<details class="ats" ${r.addable.length || r.missingTitle ? 'open' : ''}>
     <summary class="ats-head"><b>ATS check</b>
+      ${a.analysis.fit ? `<span class="ats-score ${fitLevel(a.analysis.fit.score)}" title="${esc(a.analysis.fit.verdict)}">Fit ${a.analysis.fit.score}/100</span>` : ''}
       <span class="ats-score ${lvl}">${r.score}% keyword match</span>
       <span class="muted">best honest score ≈ ${r.ceiling}% · ${r.matched.length}/${a.analysis.keywords.length} terms</span>
       ${r.addable.length || r.missingTitle ? '<button id="ats-fix" class="sm primary">Add missing keywords</button>' : ''}
     </summary>
+    ${r.score < FIT_TARGET && r.ceiling < FIT_TARGET ? `<p class="ats-warn">${FIT_TARGET}% isn't honestly reachable for this posting (best ≈ ${r.ceiling}%). The remaining terms are real gaps.</p>` : ''}
     ${r.missingTitle ? `<p class="ats-warn">The target title <b>${esc(r.missingTitle)}</b> isn't in the resume. Put it in the headline or summary.</p>` : ''}
     ${r.warnings.map(w => `<p class="ats-warn">${esc(w)}</p>`).join('')}
     ${r.addable.length ? `<div class="ats-row"><span class="ats-lbl">You have these, but they're missing</span>${r.addable.map(k => chip(k, 'add')).join('')}</div>` : ''}
@@ -1224,7 +1293,8 @@ function renderJobTab(a, patch) {
     el.oninput = () => {
       setSaveStatus('Editing…');
       clearTimeout(t);
-      t = setTimeout(() => { patch({ [key]: el.value }); setSaveStatus('Saved'); }, 400);
+      // A changed posting makes the fit score and keyword plan stale: drop them so the next tailoring re-reads the job.
+      t = setTimeout(() => { patch(key === 'jobText' ? { jobText: el.value, analysis: null } : { [key]: el.value }); setSaveStatus('Saved'); }, 400);
     };
   }
 }
@@ -1959,7 +2029,7 @@ async function toggleLead(el, lead, company, forceOpen = false) {
   jobsUi.open = lead.id;
   const app = lead.application_id && store.getApp(lead.application_id);
   body.innerHTML = `<div class="row lead-actions">
-      ${app ? `<a class="btn primary" href="#/app/${app.id}">Open application</a>` : '<button class="primary" data-act="tailor">Tailor resume →</button>'}
+      ${app ? `<a class="btn primary" href="#/app/${app.id}">Open application</a>` : '<button class="primary" data-act="tailor">Check fit →</button>'}
       ${lead.url ? `<a class="btn" href="${esc(lead.url)}" target="_blank" rel="noopener">Open posting ↗</a>` : ''}
       ${lead.status === 'saved' ? '<button data-act="new">Unsave</button>' : '<button data-act="saved">Save</button>'}
       ${lead.status === 'dismissed' ? '<button data-act="new">Restore</button>' : '<button data-act="dismissed">Not interested</button>'}

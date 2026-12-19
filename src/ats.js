@@ -86,8 +86,13 @@ export function parseAnalysis(raw) {
     }))
     .filter(k => k.term);
   if (!keywords.length) throw new Error('The job analysis came back without keywords. Try again or pick a stronger model.');
+  const f = d.fit && typeof d.fit === 'object' ? d.fit : {};
+  const score = Math.round(Number(f.score));
+  const list = x => (Array.isArray(x) ? x : []).map(s => String(s).trim()).filter(Boolean);
   return {
     title: String(d.title || '').trim(),
+    company: String(d.company || '').trim(),
+    fit: score >= 1 ? { score: Math.min(100, score), verdict: String(f.verdict || '').trim(), strengths: list(f.strengths), concerns: list(f.concerns) } : null,
     workMode: String(d.workMode || 'unknown'),
     location: String(d.location || ''),
     requirements: (Array.isArray(d.requirements) ? d.requirements : []).map(String),
