@@ -503,11 +503,13 @@ function renderFitPanel(a) {
       <button id="g-go" class="primary">Tailor resume</button>
       <label class="chk"><input type="checkbox" id="g-cover"> Also write a cover letter</label>
       <label class="chk"><input type="checkbox" id="g-email"> Also write an application email</label>
-      <button id="g-skip" style="margin-left:auto">Not applying (archive)</button>
+      <button id="g-recheck" style="margin-left:auto" title="Read the job again against your current base resume and career profile">Re-check fit</button>
+      <button id="g-skip">Not applying (archive)</button>
     </div>
   </div>`;
   const getModel = initPicker('g');
   $('#g-skip').onclick = () => setArchived(a.id, true);
+  $('#g-recheck').onclick = e => runAction(e.currentTarget, getModel, 'Checking fit…', m => analyzeJob(a.id, m));
   $('#g-go').onclick = e => {
     const btn = e.currentTarget, cover = $('#g-cover').checked, email = $('#g-email').checked;
     runAction(btn, getModel, 'Tailoring…', async (m, onStep) => {
