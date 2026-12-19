@@ -570,3 +570,22 @@ summary.ats-head { cursor: pointer; }
 .kw.gap { background: var(--fill-2); color: var(--muted); }
 .ats-warn { margin: 4px 0; color: var(--warn); }
 .ats-angle { margin: 8px 0 2px; }
+
+/* ---------- fit check (go / no-go before tailoring) ---------- */
+.fit-head { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.fit-score { display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 76px; height: 76px; border-radius: 50%; font-variant-numeric: tabular-nums; }
+.fit-score b { font-size: 26px; line-height: 1; }
+.fit-score span { font-size: 11px; opacity: .8; }
+.fit-score.ok { background: var(--ok-soft); color: var(--ok); }
+.fit-score.mid { background: var(--warn-soft); color: var(--warn); }
+.fit-score.bad { background: var(--danger-soft); color: var(--danger); }
+.fit-lists ul { margin: 4px 0 8px; padding-left: 18px; font-size: 13.5px; }
+.fit hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0 4px; }
+
+/* change report tags */
+.ctag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; vertical-align: 1px; }
+.ctag.rephrased { background: var(--ok-soft); color: var(--ok); }
+.ctag.stretch { background: var(--warn-soft); color: var(--warn); }
+.ctag.gap { background: var(--danger-soft); color: var(--danger); }
+.ctag-legend { font-size: 12px; margin: 6px 0; }

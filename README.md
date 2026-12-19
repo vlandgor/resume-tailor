@@ -60,18 +60,21 @@ You can edit the lines yourself in the left pane; the preview on the right updat
 
 ## ATS check and positioning
 
-Tailoring now runs in steps: **read the job → tailor → ATS pass → fit to 2 pages**.
+Tailoring now runs in steps: **check fit → (you decide) → tailor → ATS pass → fit to 2 pages**.
 
-1. **Job analysis**: the AI pulls 20–40 keywords an ATS or recruiter would search for (title, tools, duties, requirements), weights them (*must* vs *asset*), and marks each one against your base resume and career profile: **have**, **adjacent** (related real experience, framed in the posting's words) or **missing** (a real gap, never claimed).
-2. **Tailoring** follows that plan: the headline leads with the target title, the summary leads with the top requirements you meet, bullets are rewritten as evidence for this job in the employer's vocabulary, skills are reordered, the location line matches the work mode, and ATS-unfriendly symbols are removed. Job titles, dates and facts never change.
-3. **ATS pass**: the resume is scored in the browser (exact-term matching, the same every time). If terms you truly have are still missing, the model works them in once; a pass that lowers the score is thrown away.
-4. The **ATS check** panel above the editor shows the match %, the best score you can honestly reach, and the terms that were found, can still be added, are related-only, or are real gaps. It re-scores as you edit. Older applications get a *Run ATS check* button.
+1. **Fit check (go / no-go)**: before anything is rewritten, the AI scores how well your *real* experience fits the role (1–100, judged like an honest recruiter: must-haves first, a missing hard requirement caps it near 60), with a one-line verdict, strengths and concerns. The card also shows your base resume's ATS keyword match and the best match tailoring can honestly reach; if that's under 70%, it says so. Choose **Tailor resume** (optionally with a cover letter / email) or **Not applying (archive)**. Tailoring reuses this analysis; editing the job description clears it so it's re-read.
+2. **Job analysis**: the same step pulls 20–40 keywords an ATS or recruiter would search for (title, tools, duties, requirements), weights them (*must* vs *asset*), and marks each one against your base resume and career profile: **have**, **adjacent** (related real experience, framed in the posting's words) or **missing** (a real gap, never claimed).
+3. **Tailoring** follows that plan: the headline leads with the target title, the summary leads with the top requirements you meet, bullets are rewritten as evidence for this job in the employer's vocabulary, skills are reordered, the location line matches the work mode, and ATS-unfriendly symbols are removed. Job titles, dates and facts never change.
+4. **ATS pass**: the resume is scored in the browser (exact-term matching, the same every time). If terms you truly have are still missing, the model works them in once; a pass that lowers the score is thrown away.
+5. The **ATS check** panel above the editor shows the match %, the best score you can honestly reach, and the terms that were found, can still be added, are related-only, or are real gaps. It re-scores as you edit. Older applications get a *Run ATS check* button.
+
+**What was changed** tags every change: **Rephrased** (same experience in the posting's words), **Stretch** (beyond your resume's literal wording, with the real experience that backs it: review each one, be ready to defend it in an interview or delete it), and **Gap** (wanted by the posting, not claimed). The panel opens automatically when there are stretches to review. Nothing unsupported is ever added.
 
 The cover letter gets the same keyword plan and turns the most important gap into a "related experience" point.
 
 ## Daily use
 
-- **+ New application** → paste the job description → **Tailor resume** (optionally tick *Also write a cover letter*).
+- **+ New application** → paste the job description → **Check fit** → read the score and decide → **Tailor resume** (optionally tick *Also write a cover letter*) or **Not applying**.
 - **Download .docx** keeps your design; Word shows your Google Fonts only if they're installed (fonts aren't embedded in DOCX).
 - **Save as PDF** opens the print dialog with your styling and the Google Fonts loaded. Choose "Save as PDF". Allow pop-ups for the site.
 - **Cover letter** uses a simple built-in layout for now.

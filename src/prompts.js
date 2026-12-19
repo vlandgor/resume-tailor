@@ -8,7 +8,11 @@ const TRUTH_RULES = `Hard rules — truthfulness (positioning is not lying):
 - Job titles in the Experience section stay exactly as they are. The headline under the name is a positioning statement, not a job title (see Positioning).
 - The career profile (if given) is the candidate's full history, with far more than fits on 2 pages. Use it to pick the achievements,
   numbers and technologies that best match this posting, and follow any notes in it about what not to mention.
-- A skill the posting asks for that the candidate doesn't have stays out of the resume — list it in <changes> as a gap.
+- A skill the posting asks for that the candidate doesn't have stays out of the resume — list it in <changes> as a [gap].
+- A "stretch" is allowed but must be flagged: wording that goes beyond what the base resume or career profile literally says,
+  yet that the candidate can defend in an interview with real experience — an ADJACENT bridge, a skill that directly follows from
+  work they did (built and deployed a Supabase backend → "REST APIs"), or a broader generalisation of real work. Every stretch
+  MUST be listed in <changes> as a [stretch] with the real experience behind it. If you can't name that experience, it's a [gap].
 - Any claim of total years of experience must be consistent with the roles and dates actually shown on the resume you output.`;
 
 const POSITIONING_RULES = `Positioning — the goal is to pass the ATS keyword scan and convince a recruiter in a 7-second skim that this candidate fits THIS role:
@@ -37,9 +41,17 @@ ALWAYS KEEP the Education section (degree, school, year, and any credential eval
 
 const STYLE_RULES = `Style: concise, impact-focused bullets starting with strong verbs; standard section headings.`;
 
+// Every change bullet starts with a tag the app shows as a coloured label, so the candidate sees at a glance what is
+// a plain rewording, what is a stretch they must be ready to defend, and what is a real gap.
 const CHANGES_TAG = `<changes>
-3–8 Markdown bullets: the positioning angle you chose, what you changed and why, then the real gaps between the posting and the
-candidate and how to address them (cover letter, interview).
+A Markdown list. First one bullet "Angle: …" with the positioning angle you chose. Then one bullet per change, each starting
+with exactly one tag, grouped in this order:
+- [rephrased] the same real experience in the posting's words or order (say what and where, briefly).
+- [stretch] wording beyond what the base resume/profile literally says → "Backed by: <the real experience>", so the
+  candidate can review it and is ready to defend it in an interview. List EVERY stretch; never hide one under [rephrased].
+- [gap] something the posting wants that is not on the resume because the candidate doesn't have it → how to address it
+  (cover letter, interview, a quick project).
+Keep each bullet to one line. Skip trivial edits (punctuation, reordering inside a line).
 </changes>`;
 
 // ---------- Markdown mode (base resume from PDF/TXT/paste) ----------
@@ -255,10 +267,20 @@ Rules:
 - angle: one or two sentences, the strongest truthful story for this candidate in this role (which experience to lead with, and how
   to bridge any domain gap).
 - workMode: "on-site", "hybrid", "remote" or "unknown". requirements: the hard qualifications as short phrases.
+- company: the employer's name if the posting gives it, otherwise "".
+- fit: how well the candidate's REAL experience matches this role, judged like an honest senior recruiter deciding whether
+  to put them through to the hiring manager — not how good the resume could be made to look.
+  - score: 1–100. Weigh the must-have requirements most (skills, years, seniority, degree, licences, location/work mode),
+    then domain and industry closeness, then nice-to-haves. Rough guide: 85+ strong match, 70–84 good match with small gaps,
+    50–69 possible with a real stretch, below 50 a long shot. Don't inflate: a missing hard requirement caps the score near 60.
+  - verdict: one short sentence, e.g. "Good match: strong C# and architecture, but no direct industrial IoT experience."
+  - strengths: 2–4 short phrases, the candidate's strongest real selling points for THIS role.
+  - concerns: 0–4 short phrases, what a recruiter would doubt (hard gaps, too junior/senior, domain change, location).
 
 Respond with exactly one JSON object inside <analysis>...</analysis>, nothing else:
 <analysis>
-{"title":"…","workMode":"on-site","location":"…","requirements":["…"],"angle":"…",
+{"title":"…","company":"…","workMode":"on-site","location":"…","requirements":["…"],"angle":"…",
+ "fit":{"score":72,"verdict":"…","strengths":["…"],"concerns":["…"]},
  "keywords":[{"term":"…","aliases":["…"],"weight":"must","status":"have","note":"…"}]}
 </analysis>`;
 
@@ -303,7 +325,7 @@ Shorten it by roughly ${cut}% of its text so it fits comfortably within 2 pages:
 bullets for this job first, then trim long sentences. Keep everything that matters most for this posting,
 and keep every HAVE keyword from the keyword plan that is in it now.
 Never remove the Education section or certifications (you may shorten them to 1–2 lines).
-In <changes>, list what you removed.
+In <changes>, list what you removed as plain bullets (no tags, no "Angle" bullet).
 </extra_instructions>`;
 }
 
@@ -322,7 +344,7 @@ This is an already-tailored version. An ATS scan found these keywords missing, a
 ${missing.map(k => `- ${k.term}${k.note ? ` (evidence: ${k.note})` : ''}`).join('\n')}
 ${title ? `The headline or summary also doesn't contain the target job title "${title}".\n` : ''}Work each one in naturally, with the exact spelling, where it is true: in a relevant experience bullet, the summary or the
 skills section. Change as little else as possible and don't make the resume longer: tighten other wording to make room.
-In <changes>, list where you added each keyword.
+In <changes>, list where you added each keyword, one tagged bullet each ([rephrased] or [stretch]), no "Angle" bullet.
 </extra_instructions>`;
 }
 
