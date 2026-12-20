@@ -130,13 +130,14 @@ async function tailor(id, { provider, model, instructions = '' }, onStep = () =>
 async function fixKeywords(id, { provider, model }, onStep = () => {}) {
   const a = store.getApp(id);
   const ats = atsOf(a);
-  if (!ats || (!ats.addable.length && !ats.missingTitle)) return a;
+  // Only worth a full extra pass for a missing must-have or the title; nice-to-haves ride along when it runs.
+  if (!ats || (!ats.addable.some(k => k.weight === 'must') && !ats.missingTitle)) return a;
   onStep(`Adding ${ats.addable.length || 1} missing keyword${ats.addable.length > 1 ? 's' : ''}…`);
   const raw = await complete({
     provider, model, settings: store.getSettings(),
     system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM, context: candidateCtx(),
     user: prompts.keywordFixUser({
-      resume: a.mode === 'docx' ? a.lines : a.resumeMd, jobText: a.jobText,
+      resume: a.mode === 'docx' ? a.lines : a.resumeMd,
       plan: planText(a.analysis), missing: ats.addable, title: ats.missingTitle,
     }),
   });
@@ -166,7 +167,7 @@ async function enforceLength(id, { provider, model }, onStep = () => {}) {
     const raw = await complete({
       provider, model, settings: store.getSettings(),
       system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM, context: candidateCtx(),
-      user: prompts.shortenUser({ resume: a.mode === 'docx' ? a.lines : a.resumeMd, jobText: a.jobText, pages: pages.toFixed(1), plan: a.analysis ? planText(a.analysis) : '' }),
+      user: prompts.shortenUser({ resume: a.mode === 'docx' ? a.lines : a.resumeMd, pages: pages.toFixed(1), plan: a.analysis ? planText(a.analysis) : '' }),
     });
     const out = parseFor(a, raw);
     if (!out.text) throw new Error('The model returned an unusable response while shortening.');
@@ -491,6 +492,7 @@ function renderFitPanel(a) {
   $('#tabBody').innerHTML = `<div class="gen-panel fit">
     <div class="fit-head">
       ${f ? `<div class="fit-score ${fitLevel(f.score)}"><b>${f.score}</b><span>/100 fit</span></div>` : ''}
+      ${f?.skills ? `<div class="fit-score ${fitLevel(f.skills)}" title="Share of the day-to-day work you can do now, transferable skills included"><b>${f.skills}%</b><span>skills</span></div>` : ''}
       <div>
         <h3 style="margin:0">${f ? esc(f.verdict || 'Fit check') : 'Job analysed'}</h3>
         ${r ? `<p class="muted" style="margin:4px 0 0">Your base resume matches ${r.score}% of the ATS keywords now.
@@ -498,6 +500,7 @@ function renderFitPanel(a) {
       </div>
     </div>
     ${ceiling < FIT_TARGET ? `<p class="ats-warn">Tailoring can't honestly reach ${FIT_TARGET}% for this posting: the rest would mean claiming experience you don't have.</p>` : ''}
+    ${f?.screening ? `<p class="fit-screen ${f.screening.risk}"><b>Screening risk: ${f.screening.risk}</b>${f.screening.reasons.length ? ` · ${f.screening.reasons.map(esc).join(' · ')}` : ''}</p>` : ''}
     ${f ? `<div class="grid2 fit-lists">
       <div><span class="ats-lbl">Strengths</span><ul>${li(f.strengths) || '<li class="muted">—</li>'}</ul></div>
       <div><span class="ats-lbl">Concerns</span><ul>${li(f.concerns) || '<li class="muted">none</li>'}</ul></div>
@@ -752,7 +755,7 @@ function atsPanel(a) {
   const adj = r.gaps.filter(k => k.status === 'adjacent'), miss = r.gaps.filter(k => k.status !== 'adjacent');
   return `<details class="ats" ${r.addable.length || r.missingTitle ? 'open' : ''}>
     <summary class="ats-head"><b>ATS check</b>
-      ${a.analysis.fit ? `<span class="ats-score ${fitLevel(a.analysis.fit.score)}" title="${esc(a.analysis.fit.verdict)}">Fit ${a.analysis.fit.score}/100</span>` : ''}
+      ${a.analysis.fit ? `<span class="ats-score ${fitLevel(a.analysis.fit.score)}" title="${esc(a.analysis.fit.verdict)}">Fit ${a.analysis.fit.score}/100${a.analysis.fit.skills ? ` · skills ${a.analysis.fit.skills}%` : ''}</span>` : ''}
       <span class="ats-score ${lvl}">${r.score}% keyword match</span>
       <span class="muted">best honest score ≈ ${r.ceiling}% · ${r.matched.length}/${a.analysis.keywords.length} terms</span>
       ${r.addable.length || r.missingTitle ? '<button id="ats-fix" class="sm primary">Add missing keywords</button>' : ''}
