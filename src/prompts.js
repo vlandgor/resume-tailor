@@ -268,11 +268,20 @@ Rules:
   to bridge any domain gap).
 - workMode: "on-site", "hybrid", "remote" or "unknown". requirements: the hard qualifications as short phrases.
 - company: the employer's name if the posting gives it, otherwise "".
+- If the career profile has a "Skills index" (term → where it's proven), use it first when setting a keyword's status: a term
+  or close synonym listed there is "have" with that evidence, or "adjacent" when the line marks it as related.
 - fit: how well the candidate's REAL experience matches this role, judged like an honest senior recruiter deciding whether
-  to put them through to the hiring manager — not how good the resume could be made to look.
-  - score: 1–100. Weigh the must-have requirements most (skills, years, seniority, degree, licences, location/work mode),
-    then domain and industry closeness, then nice-to-haves. Rough guide: 85+ strong match, 70–84 good match with small gaps,
-    50–69 possible with a real stretch, below 50 a long shot. Don't inflate: a missing hard requirement caps the score near 60.
+  to put them through to the hiring manager — not how good the resume could be made to look. Two separate judgements:
+  - skills: 1–100, the share of this role's day-to-day work the candidate can do well now, from real experience.
+    Transferable skills count: the same language or framework in another domain counts nearly fully (e.g. C# in Unity →
+    C# in .NET services ≈ 80–90% of that requirement); the same kind of tool on another product counts mostly (PostgreSQL →
+    SQL Server, scheduled cloud functions → background jobs); the candidate's own shipped projects count as real experience.
+  - screening: { risk: "low" | "medium" | "high", reasons: 0–3 short phrases }. How likely a recruiter's checklist filters
+    the candidate out before anyone looks at skills: required years in the exact stack or role, years from paid jobs vs own
+    projects, named certifications or degrees, location / work authorization, "currently in a similar role", references.
+  - score: 1–100, the overall chance of being put through to an interview: mostly the skills score, pulled down by screening
+    risk (medium: about −10; high: about −20, and high caps the score near 65). Rough guide: 85+ strong match,
+    70–84 good match with small gaps, 50–69 possible with a real stretch, below 50 a long shot.
   - verdict: one short sentence, e.g. "Good match: strong C# and architecture, but no direct industrial IoT experience."
   - strengths: 2–4 short phrases, the candidate's strongest real selling points for THIS role.
   - concerns: 0–4 short phrases, what a recruiter would doubt (hard gaps, too junior/senior, domain change, location).
@@ -280,7 +289,7 @@ Rules:
 Respond with exactly one JSON object inside <analysis>...</analysis>, nothing else:
 <analysis>
 {"title":"…","company":"…","workMode":"on-site","location":"…","requirements":["…"],"angle":"…",
- "fit":{"score":72,"verdict":"…","strengths":["…"],"concerns":["…"]},
+ "fit":{"score":62,"skills":78,"screening":{"risk":"high","reasons":["…"]},"verdict":"…","strengths":["…"],"concerns":["…"]},
  "keywords":[{"term":"…","aliases":["…"],"weight":"must","status":"have","note":"…"}]}
 </analysis>`;
 
@@ -313,21 +322,20 @@ export function tailorUser({ jobText, instructions, plan }) {
 <job_posting>
 ${jobText}
 </job_posting>
-${planBlock(plan)}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}`;
+${planBlock(plan)}${instructions ? `\n<extra_instructions>\n${instructions}\n</extra_instructions>\n` : ''}
+Before you answer, check your draft (this saves extra correction rounds): every HAVE must-have keyword in the plan appears
+at least once with its exact spelling or a listed alias, the target job title is in the headline or summary, and the result
+is no longer than the base resume.`;
 }
 
-// Sent when a tailored version comes out longer than 2 pages.
-export function shortenUser({ resume, jobText, pages, plan }) {
+// Sent when a tailored version comes out longer than 2 pages. No job posting: the keyword plan says what matters.
+export function shortenUser({ resume, pages, plan }) {
   const cut = Math.min(60, Math.ceil((1 - 1.75 / pages) * 100) + 5);
   return `Edit the <tailored_resume> below (not the base resume in the candidate materials) and return it in full.
 
 <tailored_resume pages="${pages}">
 ${resume}
 </tailored_resume>
-
-<job_posting>
-${jobText}
-</job_posting>
 ${planBlock(plan)}
 <extra_instructions>
 This is an already-tailored version that renders to about ${pages} pages, which breaks the 2-page hard limit.
@@ -339,17 +347,13 @@ In <changes>, list what you removed as plain bullets (no tags, no "Angle" bullet
 </extra_instructions>`;
 }
 
-// Sent when the tailored resume still misses keywords the candidate truly has.
-export function keywordFixUser({ resume, jobText, plan, missing, title }) {
+// Sent when the tailored resume still misses must-have keywords the candidate truly has. No job posting: the plan has it.
+export function keywordFixUser({ resume, plan, missing, title }) {
   return `Edit the <tailored_resume> below (not the base resume in the candidate materials) and return it in full.
 
 <tailored_resume>
 ${resume}
 </tailored_resume>
-
-<job_posting>
-${jobText}
-</job_posting>
 ${planBlock(plan)}
 <extra_instructions>
 This is an already-tailored version. An ATS scan found these keywords missing, although the candidate truly has them:

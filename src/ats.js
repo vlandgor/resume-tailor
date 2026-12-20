@@ -92,7 +92,12 @@ export function parseAnalysis(raw) {
   return {
     title: String(d.title || '').trim(),
     company: String(d.company || '').trim(),
-    fit: score >= 1 ? { score: Math.min(100, score), verdict: String(f.verdict || '').trim(), strengths: list(f.strengths), concerns: list(f.concerns) } : null,
+    fit: score >= 1 ? {
+      score: Math.min(100, score),
+      skills: Math.min(100, Math.round(Number(f.skills))) || null,
+      screening: ['low', 'medium', 'high'].includes(f.screening?.risk) ? { risk: f.screening.risk, reasons: list(f.screening.reasons) } : null,
+      verdict: String(f.verdict || '').trim(), strengths: list(f.strengths), concerns: list(f.concerns),
+    } : null,
     workMode: String(d.workMode || 'unknown'),
     location: String(d.location || ''),
     requirements: (Array.isArray(d.requirements) ? d.requirements : []).map(String),

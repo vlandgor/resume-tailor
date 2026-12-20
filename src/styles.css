@@ -595,3 +595,9 @@ summary.ats-head { cursor: pointer; }
 #progress .p-head .p-time + .p-x { margin-left: 0; }
 #progress.open .p-bar > i { animation: p-slide 1.4s ease-in-out infinite; transition: none; }
 @keyframes p-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
+
+/* fit card: screening risk line */
+.fit-screen { margin: 4px 0 10px; padding: 6px 10px; border-radius: 8px; font-size: 13px; }
+.fit-screen.low { background: var(--ok-soft); color: var(--ok); }
+.fit-screen.medium { background: var(--warn-soft); color: var(--warn); }
+.fit-screen.high { background: var(--danger-soft); color: var(--danger); }
