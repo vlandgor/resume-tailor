@@ -76,16 +76,34 @@ export async function listModels(provider, settings) {
   }
 }
 
-export async function complete({ provider, model, system, user, settings }) {
+// Token usage of each call goes to one listener (the progress panel adds it up for a task).
+let usageListener = null;
+export const onUsage = fn => { usageListener = fn; };
+const report = u => { try { usageListener?.(u); } catch { /* display only */ } };
+
+// context: the candidate materials shared by every task (base resume + career profile). It goes FIRST and
+// is byte-identical in every call, so providers can cache it: Anthropic via cache_control (cached reads
+// cost 10%), OpenAI and Gemini automatically for a repeated prefix of 1,024+ tokens.
+export async function complete({ provider, model, system, user, settings, context = '' }) {
   if (!model) throw new Error('No model selected');
   const key = getKey(provider, settings);
+  const sys = context ? `${context}\n\n${system}` : system;
   switch (provider) {
     case 'anthropic': {
       const d = await http('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { ...ANTHROPIC_HEADERS(key), 'content-type': 'application/json' },
-        body: JSON.stringify({ model, max_tokens: 8000, system, messages: [{ role: 'user', content: user }] }),
+        body: JSON.stringify({
+          model, max_tokens: 8000,
+          system: context
+            ? [{ type: 'text', text: context, cache_control: { type: 'ephemeral' } }, { type: 'text', text: system }]
+            : system,
+          messages: [{ role: 'user', content: user }],
+        }),
       });
+      const u = d.usage || {};
+      const cached = u.cache_read_input_tokens || 0, written = u.cache_creation_input_tokens || 0;
+      report({ input: (u.input_tokens || 0) + cached + written, cached, output: u.output_tokens || 0 });
       return d.content.filter(b => b.type === 'text').map(b => b.text).join('');
     }
     case 'openai':
@@ -96,9 +114,11 @@ export async function complete({ provider, model, system, user, settings }) {
         headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
         body: JSON.stringify({
           model,
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
         }),
       });
+      const u = d.usage || {};
+      report({ input: u.prompt_tokens || 0, cached: u.prompt_tokens_details?.cached_tokens || 0, output: u.completion_tokens || 0 });
       return d.choices?.[0]?.message?.content || '';
     }
     case 'gemini': {
@@ -106,10 +126,12 @@ export async function complete({ provider, model, system, user, settings }) {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
+          systemInstruction: { parts: [{ text: sys }] },
           contents: [{ role: 'user', parts: [{ text: user }] }],
         }),
       });
+      const u = d.usageMetadata || {};
+      report({ input: u.promptTokenCount || 0, cached: u.cachedContentTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
       return (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
     }
     case 'ollama': {
@@ -118,9 +140,10 @@ export async function complete({ provider, model, system, user, settings }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           model, stream: false, options: { num_ctx: 16384 },
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
         }),
       });
+      report({ input: d.prompt_eval_count || 0, cached: 0, output: d.eval_count || 0 });
       return d.message?.content || '';
     }
   }

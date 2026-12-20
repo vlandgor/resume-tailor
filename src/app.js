@@ -2,7 +2,7 @@
 import { safeMd } from './safe.js';
 import { store } from './store.js';
 import { sb, configured } from './supabase.js';
-import { listModels, complete, providerList } from './providers.js';
+import { listModels, complete, providerList, onUsage } from './providers.js';
 import * as prompts from './prompts.js';
 import { extractResumeText, downloadDocx, mdDocxBlob, printPdf, downloadBlob, fileBase } from './files.js';
 import { PERIODS, toYearly, fromYearly, formatMoney } from './salary.js';
@@ -48,6 +48,14 @@ async function measure(a) {
 
 const resumeAsText = a => (a.mode === 'docx' ? linesToPlain(a.lines) : a.resumeMd);
 
+// The candidate materials every application task shares (base resume + career profile). Built the same way
+// every time, so it's byte-identical across calls and the provider can cache it.
+function candidateCtx() {
+  const base = store.getBaseResume();
+  const docx = base.mode === 'docx' && store.getTemplate(base.templateId);
+  return prompts.candidateContext({ resume: docx ? base.lines : base.text, pages: base.pages, profile: store.getCareerProfile() });
+}
+
 // ---------- AI actions ----------
 // Step 1: read the posting into a fit score (go / no-go) and a keyword plan (what an ATS will scan for, and what the
 // candidate truly has). Tailoring reuses this analysis, so the decision and the tailoring see the same picture.
@@ -58,8 +66,8 @@ async function analyzeJob(id, { provider, model }) {
   if (!a.jobText.trim()) throw new Error('This application has no job description.');
   const raw = await complete({
     provider, model, settings: store.getSettings(),
-    system: prompts.ANALYZE_SYSTEM,
-    user: prompts.analyzeUser({ baseResume: base.text, profile: store.getCareerProfile(), jobText: a.jobText }),
+    system: prompts.ANALYZE_SYSTEM, context: candidateCtx(),
+    user: prompts.analyzeUser({ jobText: a.jobText }),
   });
   const analysis = parseAnalysis(raw);
   const cur = store.getApp(id);
@@ -93,8 +101,8 @@ async function tailor(id, { provider, model, instructions = '' }, onStep = () =>
   onStep('Tailoring…');
   const raw = await complete({
     provider, model, settings: store.getSettings(),
-    system: docx ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
-    user: prompts.tailorUser({ baseResume: docx ? base.lines : base.text, profile: store.getCareerProfile(), jobText: a0.jobText, instructions, basePages: base.pages, plan: planText(analysis) }),
+    system: docx ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM, context: candidateCtx(),
+    user: prompts.tailorUser({ jobText: a0.jobText, instructions, plan: planText(analysis) }),
   });
 
   let fields;
@@ -126,9 +134,9 @@ async function fixKeywords(id, { provider, model }, onStep = () => {}) {
   onStep(`Adding ${ats.addable.length || 1} missing keyword${ats.addable.length > 1 ? 's' : ''}…`);
   const raw = await complete({
     provider, model, settings: store.getSettings(),
-    system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
+    system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM, context: candidateCtx(),
     user: prompts.keywordFixUser({
-      resume: a.mode === 'docx' ? a.lines : a.resumeMd, profile: store.getCareerProfile(), jobText: a.jobText,
+      resume: a.mode === 'docx' ? a.lines : a.resumeMd, jobText: a.jobText,
       plan: planText(a.analysis), missing: ats.addable, title: ats.missingTitle,
     }),
   });
@@ -157,7 +165,7 @@ async function enforceLength(id, { provider, model }, onStep = () => {}) {
     onStep(`${pages.toFixed(1)} pages — shortening…`);
     const raw = await complete({
       provider, model, settings: store.getSettings(),
-      system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM,
+      system: a.mode === 'docx' ? prompts.TAILOR_DOCX_SYSTEM : prompts.TAILOR_SYSTEM, context: candidateCtx(),
       user: prompts.shortenUser({ resume: a.mode === 'docx' ? a.lines : a.resumeMd, jobText: a.jobText, pages: pages.toFixed(1), plan: a.analysis ? planText(a.analysis) : '' }),
     });
     const out = parseFor(a, raw);
@@ -175,8 +183,8 @@ async function writeCover(id, { provider, model, instructions = '' }) {
   if (!resume.trim()) throw new Error('Add your base resume first.');
   const raw = await complete({
     provider, model, settings: store.getSettings(),
-    system: prompts.COVER_SYSTEM,
-    user: prompts.coverUser({ resume, profile: store.getCareerProfile(), jobText: a.jobText, company: a.company, title: a.title, instructions, plan: a.analysis ? planText(a.analysis) : '' }),
+    system: prompts.COVER_SYSTEM, context: candidateCtx(),
+    user: prompts.coverUser({ resume, jobText: a.jobText, company: a.company, title: a.title, instructions, plan: a.analysis ? planText(a.analysis) : '' }),
   });
   return store.patchApp(id, { coverMd: prompts.parseCover(raw), coverModel: `${provider}/${model}` });
 }
@@ -220,9 +228,9 @@ async function writeEmail(id, { provider, model, instructions = '' }) {
   const cur = store.getApp(id);
   const raw = await complete({
     provider, model, settings: store.getSettings(),
-    system: prompts.EMAIL_SYSTEM,
+    system: prompts.EMAIL_SYSTEM, context: candidateCtx(),
     user: prompts.emailUser({
-      resume, profile: store.getCareerProfile(), about: aboutFor(cur), jobText: a.jobText, company: a.company, title: a.title,
+      resume, about: aboutFor(cur), jobText: a.jobText, company: a.company, title: a.title,
       toName: a.emailToName, context: a.emailContext, answers: { ...store.getEmailFacts(), ...(a.emailAnswers || {}) }, instructions,
     }),
   });
@@ -244,9 +252,9 @@ async function answerQuestions(id, { provider, model, questions, instructions = 
   const cur = store.getApp(id);
   const raw = await complete({
     provider, model, settings: store.getSettings(),
-    system: prompts.QUESTIONS_SYSTEM,
+    system: prompts.QUESTIONS_SYSTEM, context: candidateCtx(),
     user: prompts.questionsUser({
-      resume, profile: store.getCareerProfile(), about: aboutFor(cur), jobText: cur.jobText, company: cur.company, title: cur.title,
+      resume, about: aboutFor(cur), jobText: cur.jobText, company: cur.company, title: cur.title,
       answers: store.getEmailFacts(), questions, instructions, notes,
     }),
   });
@@ -821,10 +829,10 @@ async function draftReply(id, { provider, model, instructions = '' }) {
   if (!thread.some(m => m.dir === 'in')) throw new Error('Paste a message from the recruiter first.');
   const raw = await complete({
     provider, model, settings: store.getSettings(),
-    system: prompts.REPLY_SYSTEM,
+    system: prompts.REPLY_SYSTEM, context: candidateCtx(),
     user: prompts.replyUser({
       resume: resumeAsText(a) || store.getBaseResume().text,
-      profile: store.getCareerProfile(), about: aboutFor(a),
+      about: aboutFor(a),
       jobText: a.jobText, company: a.company, title: a.title, notes: a.notes, thread, instructions,
     }),
   });
@@ -1180,15 +1188,23 @@ function progressPanel(title, steps = [], { doneTitle = 'Done', failTitle = 'Som
 
 // Runs a long task with the progress panel and a busy button. fn(onStep) reports steps ("Tailoring…").
 // On success the button is left busy (callers usually re-render); on failure it's reset and the error rethrown.
+// Token use of the AI calls in one task, shown when it finishes (cached = read from the provider's cache, ~10% price).
+const fmtN = n => n.toLocaleString('en-US');
+const usageText = u => (u.calls ? `${u.calls} AI call${u.calls > 1 ? 's' : ''} · ${fmtN(u.input)} tokens in${u.cached ? ` (${fmtN(u.cached)} cached)` : ''} · ${fmtN(u.output)} out` : '');
+
 async function withProgress(btn, title, fn) {
   const p = progressPanel(title, [], { doneTitle: `${title.replace(/…$/, '')}: done`, failTitle: `${title.replace(/…$/, '')}: failed` });
   if (btn) busy(btn, true, title);
   const onStep = text => { if (btn?.isConnected) stepper(btn)(text); p.step(text); };
+  const usage = { calls: 0, input: 0, cached: 0, output: 0 };
+  onUsage(u => { usage.calls++; usage.input += u.input; usage.cached += u.cached; usage.output += u.output; });
   try {
     const out = await fn(onStep);
-    p.done();
+    onUsage(null);
+    p.done(usageText(usage));
     return out;
   } catch (err) {
+    onUsage(null);
     p.fail(err.message);
     if (btn?.isConnected) busy(btn, false);
     throw err;
